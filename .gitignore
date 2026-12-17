@@ -1,0 +1,7 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Reference PDFs / Gradescope exports (do not publish)
+*.pdf

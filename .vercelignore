@@ -1,0 +1,4 @@
+# Reference PDFs / Gradescope exports
+*.pdf
+Gradescope Examples/
+.git

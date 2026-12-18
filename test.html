@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>RUNNING</title>
+    <script src="https://unpkg.com/mathjs@11.8.0/lib/browser/math.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+    <style>
+        body { font-family: monospace; background: #0f172a; color: #e2e8f0; padding: 1.5rem; }
+        .pass { color: #4ade80; }
+        .fail { color: #f87171; }
+    </style>
+</head>
+<body>
+    <h2>Integral Practice App — Automated Phase 1 Test Suite</h2>
+    <pre id="output">Running...</pre>
+    <div id="app" style="display:none;"></div>
+    <script src="app.js?v=12"></script>
+    <script>
+    function runTests() {
+        const out = document.getElementById('output');
+        const failures = [];
+        const recordFail = (cat, msg) => {
+            if (failures.length < 150) failures.push({ cat, msg });
+            summary.failCounts[cat] = (summary.failCounts[cat] || 0) + 1;
+        };
+
+        const N_PER_BUCKET = new URLSearchParams(location.search).get('n')
+            ? parseInt(new URLSearchParams(location.search).get('n'), 10)
+            : 1000;
+
+        const topics = ['basic', 'usub', 'parts', 'definite', 'combined'];
+        const diffs = ['easy', 'medium', 'hard', 'very hard'];
+        const summary = {
+            nPerBucket: N_PER_BUCKET,
+            totalProblems: 0,
+            unitTests: {},
+            failCounts: {},
+            bucketStats: {}
+        };
+
+        // --- UNIT TESTS ---
+        // Bug 2: fmtTermTex digit * digit^x
+        const b2 = fmtTermTex(frac(3), '5^{x}');
+        const b2Neg = fmtTermTex(frac(-4), '2^{t}');
+        const b2Ok = b2.body === '3\\cdot 5^{x}' && b2Neg.sign === '-' && b2Neg.body === '4\\cdot 2^{t}';
+        summary.unitTests.bug2_numericMul = b2Ok ? 'PASS' : `FAIL: ${JSON.stringify([b2, b2Neg])}`;
+        if (!b2Ok) recordFail('unit_bug2', summary.unitTests.bug2_numericMul);
+
+        // Bug 4: Caret position preserved on wrong & unparseable answer
+        try {
+            state.mode = 'practice';
+            state.rules = { basic: true, usub: false, parts: false, definite: false, combined: false };
+            state.difficulty = 'easy';
+            document.getElementById('app').style.display = 'block';
+            nextProblem();
+            const inp1 = document.getElementById('answer-input');
+            inp1.value = '-8';
+            inp1.focus();
+            inp1.setSelectionRange(2, 2);
+            handleSubmit(); // wrong
+            const inpAfterWrong = document.getElementById('answer-input');
+            const sameNodeWrong = inp1 === inpAfterWrong;
+            const caretWrong = inpAfterWrong.selectionStart === 2 && inpAfterWrong.selectionEnd === 2;
+
+            inpAfterWrong.value = 'sin((';
+            inpAfterWrong.setSelectionRange(5, 5);
+            handleSubmit(); // parse_error
+            const inpAfterParse = document.getElementById('answer-input');
+            const sameNodeParse = inp1 === inpAfterParse;
+            const caretParse = inpAfterParse.selectionStart === 5 && inpAfterParse.selectionEnd === 5;
+
+            const b4Ok = sameNodeWrong && caretWrong && sameNodeParse && caretParse;
+            summary.unitTests.bug4_caret = b4Ok ? 'PASS' : `FAIL: sameNode=(${sameNodeWrong},${sameNodeParse}) caret=(${inpAfterWrong.selectionStart},${inpAfterParse.selectionStart})`;
+            if (!b4Ok) recordFail('unit_bug4', summary.unitTests.bug4_caret);
+        } catch (e) {
+            summary.unitTests.bug4_caret = 'FAIL: ' + e.message;
+            recordFail('unit_bug4', e.message);
+        }
+
+        // Bug 5: Technique ID prompt outside KaTeX
+        try {
+            state.mode = 'ruleIdentification';
+            nextProblem();
+            const b5Ok = Boolean(state.problem.prompt) && !state.problem.tex.includes('\\text{Which technique');
+            summary.unitTests.bug5_promptOutsideMath = b5Ok ? 'PASS' : `FAIL: prompt=${state.problem.prompt} tex=${state.problem.tex}`;
+            if (!b5Ok) recordFail('unit_bug5', summary.unitTests.bug5_promptOutsideMath);
+        } catch (e) {
+            summary.unitTests.bug5_promptOutsideMath = 'FAIL: ' + e.message;
+            recordFail('unit_bug5', e.message);
+        }
+
+        // Bug 6: No score/XP/streak after Show Solution or revealing final hint
+        try {
+            state.mode = 'practice';
+            state.rules = { basic: true, usub: false, parts: false, definite: false, combined: false };
+            nextProblem();
+            const scoreBefore = state.score = 10;
+            const xpBefore = state.xp = 25;
+            state.streak = 4;
+            showAllSteps();
+            const inp = document.getElementById('answer-input');
+            inp.value = state.problem.correctExpr;
+            handleSubmit();
+            const b6a = state.score === scoreBefore && state.xp === xpBefore && state.streak === 0 && state.waitingForNext === true;
+
+            // Also test stepping via showNextStep all the way to the final step
+            nextProblem();
+            state.score = 10; state.xp = 25; state.streak = 2;
+            while (state.stepsRevealed < state.problem.steps.length) showNextStep();
+            document.getElementById('answer-input').value = state.problem.correctExpr;
+            handleSubmit();
+            const b6b = state.score === 10 && state.xp === 25 && state.streak === 2; // no gain
+
+            const b6Ok = b6a && b6b;
+            summary.unitTests.bug6_noPointsAfterReveal = b6Ok ? 'PASS' : `FAIL: b6a=${b6a} b6b=${b6b} score=${state.score} xp=${state.xp}`;
+            if (!b6Ok) recordFail('unit_bug6', summary.unitTests.bug6_noPointsAfterReveal);
+
+            // Phase 2 Unit Tests
+            // 1. +C reminder on correct indefinite answer without +C
+            state.mode = 'practice'; state.difficulty = 'easy';
+            state.rules = { basic: true, usub: false, parts: false, definite: false, combined: false };
+            nextProblem();
+            const rawNoC = state.problem.correctExpr;
+            document.getElementById('answer-input').value = rawNoC;
+            handleSubmit();
+            const p2_plusC = state.feedbackClass === 'correct' && state.feedbackText.includes('+ C');
+            summary.unitTests.p2_plusCReminder = p2_plusC ? 'PASS' : `FAIL: ${state.feedbackText}`;
+            if (!p2_plusC) recordFail('unit_p2_plusC', summary.unitTests.p2_plusCReminder);
+
+            // 2. Wrong answer shows derivative of student's answer
+            nextProblem();
+            document.getElementById('answer-input').value = '999*' + state.problem.varName;
+            handleSubmit();
+            const p2_deriv = state.feedbackText.includes('deriv-compare') && state.feedbackText.includes('999');
+            summary.unitTests.p2_wrongDeriv = p2_deriv ? 'PASS' : `FAIL: ${state.feedbackText.slice(0, 120)}`;
+            if (!p2_deriv) recordFail('unit_p2_deriv', summary.unitTests.p2_wrongDeriv);
+
+            // 3. Wrong definite answer suggests checking signs & limits
+            state.difficulty = 'easy';
+            state.rules = { basic: false, usub: false, parts: false, definite: true, combined: false };
+            nextProblem();
+            document.getElementById('answer-input').value = '999999';
+            handleSubmit();
+            const p2_defTip = state.feedbackText.includes('signs') && state.feedbackText.includes('limit');
+            summary.unitTests.p2_defTip = p2_defTip ? 'PASS' : `FAIL: ${state.feedbackText.slice(0, 120)}`;
+            if (!p2_defTip) recordFail('unit_p2_defTip', summary.unitTests.p2_defTip);
+
+            // 4. Tiered hints have 3 tiers and don't set solutionRevealed
+            state.difficulty = 'medium';
+            state.rules = { basic: false, usub: true, parts: false, definite: false, combined: false };
+            nextProblem();
+            showNextHint(); showNextHint(); showNextHint();
+            const p2_hints = state.hintsRevealed === 3 && state.solutionRevealed === false;
+            summary.unitTests.p2_tieredHints = p2_hints ? 'PASS' : `FAIL: hints=${state.hintsRevealed} rev=${state.solutionRevealed}`;
+            if (!p2_hints) recordFail('unit_p2_hints', summary.unitTests.p2_tieredHints);
+
+            // 5. Easy allows IBP & combined
+            state.rules = { basic: true, usub: true, parts: true, definite: true, combined: true };
+            setDifficulty('easy');
+            const p2_easyAllowsIbp = state.rules.parts && state.rules.combined;
+            summary.unitTests.p2_easyAllowsIbp = p2_easyAllowsIbp ? 'PASS' : `FAIL: rules=${JSON.stringify(state.rules)}`;
+            if (!p2_easyAllowsIbp) recordFail('unit_p2_easy', summary.unitTests.p2_easyAllowsIbp);
+
+            // 6. Technique ID excludes Definite Integrals and explains correct choice
+            state.mode = 'ruleIdentification';
+            state.difficulty = 'medium';
+            state.rules = { basic: false, usub: false, parts: false, definite: true, combined: false };
+            nextProblem();
+            const noDefGen = !state.problem.isDefinite;
+            const noDefBtn = !TECHNIQUE_ID_KEYS.includes('definite');
+            selectRule(state.problem.rule);
+            handleSubmit();
+            const hasExplain = state.feedbackText.includes('tech-explain');
+            const p2_tid = noDefGen && noDefBtn && hasExplain;
+            summary.unitTests.p2_techniqueId = p2_tid ? 'PASS' : `FAIL: noDefGen=${noDefGen} noDefBtn=${noDefBtn} hasExplain=${hasExplain}`;
+            if (!p2_tid) recordFail('unit_p2_tid', summary.unitTests.p2_techniqueId);
+
+            // Phase 3 Unit Tests
+            // 1. Fraction simplification
+            const p3_frac = simplifyLatexFractions('\\frac{5}{5}') === '1'
+                && simplifyLatexFractions('\\frac{4}{6}') === '\\frac{2}{3}'
+                && simplifyLatexFractions('\\frac{3}{6x(\\ln(x)-5)}') === '\\frac{1}{2x(\\ln(x)-5)}';
+            summary.unitTests.p3_simplifyFrac = p3_frac ? 'PASS' : 'FAIL';
+            if (!p3_frac) recordFail('unit_p3_frac', 'fraction simplification mismatch');
+
+            // 2. Per-mode topic isolation & Career-only XP
+            setMode('practice');
+            setDifficulty('medium');
+            state.rules = { basic: false, usub: true, parts: false, definite: false, combined: false };
+            state.modeRules.practice = { ...state.rules };
+            state.xp = 15;
+            nextProblem();
+            document.getElementById('answer-input').value = state.problem.correctExpr;
+            handleSubmit();
+            const noXpInPractice = state.xp === 15;
+            setMode('quiz');
+            const quizNotOverwritten = state.rules.basic === true;
+            setMode('practice');
+            const practiceRestored = state.rules.basic === false && state.rules.usub === true;
+            const p3_iso = noXpInPractice && quizNotOverwritten && practiceRestored;
+            summary.unitTests.p3_modeIsolation = p3_iso ? 'PASS' : `FAIL: noXp=${noXpInPractice} quiz=${quizNotOverwritten} prac=${practiceRestored}`;
+            if (!p3_iso) recordFail('unit_p3_iso', summary.unitTests.p3_modeIsolation);
+
+            // 3. Time Attack start button, auto-advance, miss logging, round streak
+            setMode('timeAttack');
+            const taWaitsForStart = state.timeAttackReady === true && state.timerActive === false;
+            startTimeAttack();
+            const taStarted = state.timeAttackReady === false && state.timerActive === true;
+            const firstProbTex = state.problem.tex;
+            document.getElementById('answer-input').value = state.problem.correctExpr;
+            handleSubmit(); // auto-advances
+            const taAdvanced = state.waitingForNext === false && state.score === 1 && state.roundMaxStreak === 1;
+            document.getElementById('answer-input').value = '999999';
+            handleSubmit(); // logs miss & auto-advances
+            const taMissed = state.missedProblems.length === 1 && state.streak === 0 && state.roundMaxStreak === 1;
+            stopTimer();
+            const p3_ta = taWaitsForStart && taStarted && taAdvanced && taMissed;
+            summary.unitTests.p3_timeAttack = p3_ta ? 'PASS' : `FAIL: wait=${taWaitsForStart} start=${taStarted} adv=${taAdvanced} miss=${taMissed}`;
+            if (!p3_ta) recordFail('unit_p3_ta', summary.unitTests.p3_timeAttack);
+
+            // 4. Invalid timer shows inline error without throwing/alerting
+            setMode('practice');
+            document.getElementById('timer-input').value = '2';
+            startTimer();
+            const p3_timerErr = state.timerError.length > 0 && document.getElementById('timer-error').textContent.includes('5 and 300');
+            summary.unitTests.p3_timerError = p3_timerErr ? 'PASS' : `FAIL: err=${state.timerError}`;
+            if (!p3_timerErr) recordFail('unit_p3_timer', summary.unitTests.p3_timerError);
+        } catch (e) {
+            summary.unitTests.bug6_noPointsAfterReveal = 'FAIL: ' + e.message;
+            recordFail('unit_bug6', e.message);
+        }
+        document.getElementById('app').style.display = 'none';
+
+        // --- STRESS TESTS (N_PER_BUCKET per topic x difficulty) ---
+        const pts = [0.18, 0.37, 0.64, 1.03, 1.49, 2.13, 2.79, 3.41];
+        const h = 1e-6;
+        function checkLatex(tex, context) {
+            try {
+                katex.renderToString(tex, { throwOnError: true, displayMode: false });
+            } catch (e) {
+                recordFail('katex', `${context}: ${e.message} | tex=${tex}`);
+            }
+            if (/\\pi[a-zA-Z]/.test(tex)) {
+                recordFail('macro_glue', `${context}: raw \\pi+letter in ${tex}`);
+            }
+        }
+
+        for (const topic of topics) {
+            for (const diff of diffs) {
+                let bucketOk = 0;
+                for (let i = 0; i < N_PER_BUCKET; i++) {
+                    summary.totalProblems++;
+                    const v = getVar();
+                    let gen;
+                    try {
+                        gen = generators[topic].generate(v, diff);
+                    } catch (e) {
+                        recordFail('gen_throw', `${topic}/${diff}: ${e.message}`);
+                        continue;
+                    }
+                    const ctx = `${topic}/${diff} #${i}`;
+                    const displayTex = gen.isDefinite ? gen.tex : `\\int \\left(${gen.tex}\\right)\\,d${v}`;
+                    checkLatex(displayTex, `${ctx} displayTex`);
+
+                    const correctTex = getCorrectTex(gen.steps, gen.antiTex);
+                    checkLatex(correctTex, `${ctx} correctTex`);
+                    if (gen.steps) {
+                        gen.steps.forEach((st, si) => {
+                            const matches = st.match(/\$([^\$]+)\$/g) || [];
+                            matches.forEach(m => checkLatex(m.slice(1, -1).trim(), `${ctx} step[${si}]`));
+                        });
+                    }
+
+                    // Numerical derivative check for indefinite integrals
+                    if (!gen.isDefinite) {
+                        try {
+                            const fCode = math.compile(gen.expr);
+                            const FCode = math.compile(gen.antiExpr);
+                            let checked = 0, bad = false;
+                            for (const x of pts) {
+                                try {
+                                    const fx = fCode.evaluate({ [v]: x });
+                                    const fp = FCode.evaluate({ [v]: x + h });
+                                    const fm = FCode.evaluate({ [v]: x - h });
+                                    if (typeof fx !== 'number' || typeof fp !== 'number' || typeof fm !== 'number') continue;
+                                    if (!isFinite(fx) || !isFinite(fp) || !isFinite(fm)) continue;
+                                    if (Math.abs(fx) > 1e10 || Math.abs(fp) > 1e13) continue;
+                                    const deriv = (fp - fm) / (2 * h);
+                                    const tol = 1e-2 * Math.max(1, Math.abs(fx), Math.abs(deriv));
+                                    if (Math.abs(deriv - fx) > tol) {
+                                        recordFail('math_deriv', `${ctx}: x=${x} f=${fx} F'=${deriv} | expr=${gen.expr} | anti=${gen.antiExpr}`);
+                                        bad = true;
+                                        break;
+                                    }
+                                    checked++;
+                                } catch (e) {}
+                            }
+                            if (!bad && checked < 2) {
+                                recordFail('math_domain', `${ctx}: only ${checked} valid points | expr=${gen.expr} | anti=${gen.antiExpr}`);
+                            }
+                        } catch (e) {
+                            recordFail('math_compile', `${ctx}: ${e.message} | expr=${gen.expr} | anti=${gen.antiExpr}`);
+                        }
+                    } else {
+                        if (!isExprValid(gen.antiExpr, v, true)) {
+                            recordFail('def_eval', `${ctx}: invalid antiExpr=${gen.antiExpr}`);
+                        }
+                    }
+
+                    // Quiz uniqueness check (every problem!)
+                    try {
+                        const qd = generateQuizOptions(topic, v, diff, correctTex, gen.antiExpr, !!gen.isDefinite);
+                        const nonNone = qd.options.filter(o => !o.isNone);
+                        if (nonNone.length !== 4) {
+                            recordFail('quiz_count', `${ctx}: expected 4 non-none options, got ${nonNone.length}`);
+                        }
+                        let matchCount = 0;
+                        let matchedId = null;
+                        for (let a = 0; a < nonNone.length; a++) {
+                            const opt = nonNone[a];
+                            checkLatex(opt.text, `${ctx} opt ${opt.id}`);
+                            if (/-\s*C\s*$/.test(opt.text)) {
+                                recordFail('quiz_minusC', `${ctx}: option ${opt.id} ends in -C: ${opt.text}`);
+                            }
+                            const unred = opt.text.match(/\\frac\{(\d+)\}\{(\d+)\}/g) || [];
+                            for (const uf of unred) {
+                                const [, na, nb] = uf.match(/\\frac\{(\d+)\}\{(\d+)\}/);
+                                if (gcd(parseInt(na, 10), parseInt(nb, 10)) > 1 || parseInt(nb, 10) === 1) {
+                                    recordFail('quiz_unreduced_frac', `${ctx}: ${opt.id} has ${uf} in ${opt.text}`);
+                                }
+                            }
+                            if (areExpressionsEquivalent(opt.expr, gen.antiExpr, v, !!gen.isDefinite)) {
+                                matchCount++;
+                                matchedId = opt.id;
+                            }
+                            for (let b = a + 1; b < nonNone.length; b++) {
+                                if (areExpressionsEquivalent(opt.expr, nonNone[b].expr, v, !!gen.isDefinite)) {
+                                    recordFail('quiz_dup', `${ctx}: ${opt.id} and ${nonNone[b].id} equivalent: "${opt.text}" vs "${nonNone[b].text}"`);
+                                }
+                            }
+                        }
+                        if (qd.isNoneCorrect) {
+                            if (matchCount !== 0 || qd.correctOptionId !== 'E') {
+                                recordFail('quiz_none_wrong', `${ctx}: None is correct but matchCount=${matchCount} id=${qd.correctOptionId}`);
+                            }
+                        } else {
+                            if (matchCount !== 1 || matchedId !== qd.correctOptionId) {
+                                recordFail('quiz_multi_or_miss', `${ctx}: matchCount=${matchCount} matchedId=${matchedId} expected=${qd.correctOptionId}`);
+                            }
+                        }
+                    } catch (e) {
+                        recordFail('quiz_throw', `${ctx}: ${e.message}`);
+                    }
+                    bucketOk++;
+                }
+                summary.bucketStats[`${topic}/${diff}`] = bucketOk;
+            }
+        }
+
+        const totalFails = Object.values(summary.failCounts).reduce((a, b) => a + b, 0);
+        summary.totalFailures = totalFails;
+        summary.sampleFailures = failures.slice(0, 40);
+        out.textContent = JSON.stringify(summary, null, 2);
+        out.className = totalFails === 0 ? 'pass' : 'fail';
+        document.title = totalFails === 0 ? 'PASS' : `FAIL_${totalFails}`;
+    }
+
+    window.addEventListener('load', () => setTimeout(runTests, 100));
+    </script>
+</body>
+</html>

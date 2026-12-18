@@ -27,15 +27,26 @@ function safeSetItem(key, val) {
 }
 
 const state = {
-    rules: { basic: true, usub: true, parts: true, definite: true, combined: true },
+    rules: { basic: true, usub: true, parts: false, definite: true, combined: false },
+    modeRules: {
+        practice: { basic: true, usub: true, parts: false, definite: true, combined: false },
+        quiz: { basic: true, usub: true, parts: false, definite: true, combined: false },
+        career: { basic: true, usub: false, parts: false, definite: false, combined: false },
+        timeAttack: { basic: true, usub: true, parts: false, definite: true, combined: false },
+        ruleIdentification: { basic: true, usub: true, parts: false, definite: false, combined: false }
+    },
     difficulty: 'easy',
     mode: 'practice',
     lives: 3,
     gameOver: false,
     timeUp: false,
+    timeAttackReady: false,
+    roundMaxStreak: 0,
+    missedProblems: [],
     timeLeft: 0,
     practiceTimeLimit: 0,
     timerActive: false,
+    timerError: '',
     problem: null,
     score: 0,
     streak: 0,
@@ -47,6 +58,8 @@ const state = {
     feedbackText: '',
     feedbackClass: '',
     waitingForNext: false,
+    solutionRevealed: false,
+    hintsRevealed: 0,
     stepsRevealed: 0,
     selectedRule: null,
     selectedQuizOption: null,
@@ -61,6 +74,19 @@ const RULE_LABELS = {
     parts: 'Integration by Parts',
     definite: 'Definite Integrals',
     combined: 'Combined Techniques'
+};
+const TIME_ATTACK_BONUS = {
+    'easy': 30,
+    'medium': 45,
+    'hard': 60,
+    'very hard': 75
+};
+const TECHNIQUE_ID_KEYS = ['basic', 'usub', 'parts', 'combined'];
+const TECHNIQUE_EXPLANATIONS = {
+    basic: 'Basic Integrals: Each term can be integrated directly using elementary antiderivative rules (constant, power, exponential, trig, or 1/x) after simple algebra.',
+    usub: 'U-Substitution: The integrand contains a composite (nested) function together with a factor proportional to the derivative of its inner function.',
+    parts: 'Integration by Parts: The integrand is a product of two distinct function families (such as polynomial × exponential/trig, or a logarithm) that U-Substitution does not directly cancel.',
+    combined: 'Combined Techniques: This integral requires both U-Substitution and Integration by Parts (either nested inside each other or applied to separate terms in a sum).'
 };
 
 function getXpForLevel(lvl) {
@@ -116,6 +142,28 @@ function fracToExpr(f) {
     return `(${f.n}/${f.d})`;
 }
 
+// Simplifies integer fractions in LaTeX such as \frac{5}{5} -> 1, \frac{4}{6} -> \frac{2}{3}, \frac{3}{6x} -> \frac{1}{2x}
+function simplifyLatexFractions(tex) {
+    if (!tex) return tex;
+    // Pure integer \frac{a}{b}
+    let s = tex.replace(/\\frac\{(-?\d+)\}\{(-?\d+)\}/g, (match, aStr, bStr) => {
+        const a = parseInt(aStr, 10), b = parseInt(bStr, 10);
+        if (b === 0) return match;
+        const f = frac(a, b);
+        return fracToTex(f);
+    });
+    // Integer numerator & denominator with trailing symbolic factor \frac{a}{b...}
+    s = s.replace(/\\frac\{(-?\d+)\}\{(\d+)([a-zA-Z\\(][^{}]*)\}/g, (match, aStr, bStr, rest) => {
+        const a = parseInt(aStr, 10), b = parseInt(bStr, 10);
+        if (b === 0) return match;
+        const g = gcd(abs(a), abs(b));
+        if (g <= 1) return match;
+        const na = a / g, nb = b / g;
+        return `\\frac{${na}}{${nb === 1 ? '' : nb}${rest}}`;
+    });
+    return s;
+}
+
 // Formats coeff * bodyTex, returning { sign: '+'|'-', body: '...' }
 function fmtTermTex(f, bodyTex = '') {
     if (f.n === 0) return null;
@@ -127,7 +175,7 @@ function fmtTermTex(f, bodyTex = '') {
     } else if (af.n === 1 && af.d === 1) {
         body = bodyTex;
     } else if (af.d === 1) {
-        body = `${af.n}${bodyTex}`;
+        body = /^\d/.test(bodyTex) ? `${af.n}\\cdot ${bodyTex}` : `${af.n}${bodyTex}`;
     } else {
         body = `${fracToTex(af)}${bodyTex}`;
     }
@@ -214,7 +262,7 @@ const generators = {
             const termExplanations = [];
 
             const pool = diff === 'easy'
-                ? ['poly', 'poly', 'negpoly', 'invx', 'exp', 'trig', 'const']
+                ? ['poly', 'poly', 'exp', 'trig', 'const']
                 : (diff === 'medium'
                     ? ['poly', 'negpoly', 'fracpoly', 'negrad', 'invx', 'exp', 'trig', 'const', 'sympow']
                     : ['poly', 'negpoly', 'fracpoly', 'negrad', 'invx', 'exp', 'baseexp', 'trig', 'const', 'sympow', 'symcoeff']);
@@ -222,6 +270,7 @@ const generators = {
             for (let i = 0; i < numTerms; i++) {
                 let kind = pool[rnd(0, pool.length - 1)];
                 if (i === 0 && kind === 'const') kind = 'poly';
+                const cSym = numTerms > 1 ? `C_{${i + 1}}` : 'C';
 
                 if (kind === 'poly') {
                     const a = rnz(-6, 6);
@@ -231,7 +280,7 @@ const generators = {
                     antiTerms.push(fmtTermTex(F, powTex(v, n + 1)));
                     exprParts.push(`(${a}*${v}^${n})`);
                     antiExprParts.push(`(${fracToExpr(F)}*${v}^${n + 1})`);
-                    termExplanations.push(`Power Rule on $ ${joinSignedTerms([fmtTermTex(frac(a), powTex(v, n))])} $: $ ${joinSignedTerms([fmtTermTex(F, powTex(v, n + 1))])} $`);
+                    termExplanations.push(`Power rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), powTex(v, n))])}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, powTex(v, n + 1))])} + ${cSym} $`);
                 } else if (kind === 'negpoly') {
                     const a = rnz(-5, 5);
                     const k = rnd(2, 5); // x^(-k), k != 1
@@ -243,7 +292,8 @@ const generators = {
                     antiTerms.push(fmtTermTex(F, `${v}^{${newPow}}`));
                     exprParts.push(`(${a}*${v}^(-${k}))`);
                     antiExprParts.push(`(${fracToExpr(F)}*${v}^(${newPow}))`);
-                    termExplanations.push(`Rewrite $ ${joinSignedTerms([inFmt])} $ as $ ${a}${v}^{-${k}} $ and use Power Rule: $ ${joinSignedTerms([fmtTermTex(F, `${v}^{${newPow}}`)])} $`);
+                    const aPre = a === 1 ? '' : (a === -1 ? '-' : a);
+                    termExplanations.push(`Power rule: $ \\int ${joinSignedTerms([inFmt])}\\,d${v} = \\int ${aPre}${v}^{-${k}}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, `${v}^{${newPow}}`)])} + ${cSym} $`);
                 } else if (kind === 'fracpoly') {
                     const a = rnz(-6, 6);
                     const pairs = [[1, 2], [3, 2], [5, 2], [1, 3], [2, 3]];
@@ -257,7 +307,8 @@ const generators = {
                     antiTerms.push(fmtTermTex(F, powTex(v, newNum, pDen)));
                     exprParts.push(`(${a}*${v}^(${pNum}/${pDen}))`);
                     antiExprParts.push(`(${fracToExpr(F)}*${v}^(${newNum}/${pDen}))`);
-                    termExplanations.push(`Rewrite $ ${joinSignedTerms([fmtTermTex(frac(a), inTex)])} $ as $ ${a}${v}^{${pNum}/${pDen}} $ and apply Power Rule: $ ${joinSignedTerms([fmtTermTex(F, powTex(v, newNum, pDen))])} $`);
+                    const aPre = a === 1 ? '' : (a === -1 ? '-' : a);
+                    termExplanations.push(`Power rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), inTex)])}\\,d${v} = \\int ${aPre}${v}^{${pNum}/${pDen}}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, powTex(v, newNum, pDen))])} + ${cSym} $`);
                 } else if (kind === 'negrad') {
                     // e.g. a / x^(7/10) (Q16) or a / sqrt(x)
                     const a = rnz(-5, 5);
@@ -270,7 +321,8 @@ const generators = {
                     antiTerms.push(fmtTermTex(F, powTex(v, newNum, pDen)));
                     exprParts.push(`(${a}*${v}^(-${pNum}/${pDen}))`);
                     antiExprParts.push(`(${fracToExpr(F)}*${v}^(${newNum}/${pDen}))`);
-                    termExplanations.push(`Rewrite $ \\frac{${a}}{${denTex}} = ${a}${v}^{-${pNum}/${pDen}} $ and apply Power Rule: $ ${joinSignedTerms([fmtTermTex(F, powTex(v, newNum, pDen))])} $`);
+                    const aPre = a === 1 ? '' : (a === -1 ? '-' : a);
+                    termExplanations.push(`Power rule: $ \\int \\frac{${a}}{${denTex}}\\,d${v} = \\int ${aPre}${v}^{-${pNum}/${pDen}}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, powTex(v, newNum, pDen))])} + ${cSym} $`);
                 } else if (kind === 'sympow') {
                     // e.g. x^pi (Q39) or e/x
                     if (rnd(0, 1) === 0) {
@@ -278,14 +330,14 @@ const generators = {
                         antiTerms.push(fmtTermTex(frac(1), `\\frac{${v}^{\\pi + 1}}{\\pi + 1}`));
                         exprParts.push(`(${v}^pi)`);
                         antiExprParts.push(`(${v}^(pi + 1)/(pi + 1))`);
-                        termExplanations.push(`Since $ \\pi $ is a constant, apply Power Rule to $ ${v}^{\\pi} $: $ \\frac{${v}^{\\pi + 1}}{\\pi + 1} $`);
+                        termExplanations.push(`Power rule ($ \\pi $ is constant): $ \\int ${v}^{\\pi}\\,d${v} = \\frac{${v}^{\\pi + 1}}{\\pi + 1} + ${cSym} $`);
                     } else {
                         const isNeg = rnd(0, 1) === 1;
                         intTerms.push(fmtTermTex(frac(isNeg ? -1 : 1), `\\frac{e}{${v}}`));
                         antiTerms.push(fmtTermTex(frac(isNeg ? -1 : 1), `e\\ln|${v}|`));
                         exprParts.push(`(${isNeg ? '-' : ''}e/${v})`);
                         antiExprParts.push(`(${isNeg ? '-' : ''}e*log(abs(${v})))`);
-                        termExplanations.push(`Pull out constant $ e $: $ \\int \\frac{${isNeg ? '-' : ''}e}{${v}}\\,d${v} = ${isNeg ? '-' : ''}e\\ln|${v}| $`);
+                        termExplanations.push(`Log rule ($ e $ is constant): $ \\int \\frac{${isNeg ? '-' : ''}e}{${v}}\\,d${v} = ${isNeg ? '-' : ''}e\\ln|${v}| + ${cSym} $`);
                     }
                 } else if (kind === 'symcoeff') {
                     // e.g. e^3 * x^4 or sqrt(pi) * e^x (Q44)
@@ -295,13 +347,13 @@ const generators = {
                         antiTerms.push(fmtTermTex(frac(1), `\\frac{e^{${p}}}{${n + 1}}${v}^{${n + 1}}`));
                         exprParts.push(`(e^${p}*${v}^${n})`);
                         antiExprParts.push(`(e^${p}/${n + 1}*${v}^${n + 1})`);
-                        termExplanations.push(`$ e^{${p}} $ is a constant, so $ \\int e^{${p}}${v}^{${n}}\\,d${v} = \\frac{e^{${p}}}{${n + 1}}${v}^{${n + 1}} $`);
+                        termExplanations.push(`Power rule ($ e^{${p}} $ is constant): $ \\int e^{${p}}${v}^{${n}}\\,d${v} = \\frac{e^{${p}}}{${n + 1}}${v}^{${n + 1}} + ${cSym} $`);
                     } else {
                         intTerms.push(fmtTermTex(frac(1), `\\sqrt{\\pi}e^{${v}}`));
                         antiTerms.push(fmtTermTex(frac(1), `\\sqrt{\\pi}e^{${v}}`));
                         exprParts.push(`(sqrt(pi)*e^${v})`);
                         antiExprParts.push(`(sqrt(pi)*e^${v})`);
-                        termExplanations.push(`$ \\sqrt{\\pi} $ is a constant, so $ \\int \\sqrt{\\pi}e^{${v}}\\,d${v} = \\sqrt{\\pi}e^{${v}} $`);
+                        termExplanations.push(`Exponential rule ($ \\sqrt{\\pi} $ is constant): $ \\int \\sqrt{\\pi}e^{${v}}\\,d${v} = \\sqrt{\\pi}e^{${v}} + ${cSym} $`);
                     }
                 } else if (kind === 'invx') {
                     const a = rnz(-6, 6);
@@ -309,14 +361,14 @@ const generators = {
                     antiTerms.push(fmtTermTex(frac(a), `\\ln|${v}|`));
                     exprParts.push(`(${a}/${v})`);
                     antiExprParts.push(`(${a}*log(abs(${v})))`);
-                    termExplanations.push(`$ \\int \\frac{${a}}{${v}}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\ln|${v}|`)])} $`);
+                    termExplanations.push(`Log rule: $ \\int \\frac{${a}}{${v}}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\ln|${v}|`)])} + ${cSym} $`);
                 } else if (kind === 'exp') {
                     const a = rnz(-5, 5);
                     intTerms.push(fmtTermTex(frac(a), `e^{${v}}`));
                     antiTerms.push(fmtTermTex(frac(a), `e^{${v}}`));
                     exprParts.push(`(${a}*e^${v})`);
                     antiExprParts.push(`(${a}*e^${v})`);
-                    termExplanations.push(`$ \\int ${joinSignedTerms([fmtTermTex(frac(a), `e^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `e^{${v}}`)])} $`);
+                    termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `e^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `e^{${v}}`)])} + ${cSym} $`);
                 } else if (kind === 'baseexp') {
                     const a = rnz(-4, 4);
                     const b = rnd(2, 5);
@@ -324,7 +376,7 @@ const generators = {
                     antiTerms.push(fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`));
                     exprParts.push(`(${a}*${b}^${v})`);
                     antiExprParts.push(`(${a}*${b}^${v}/log(${b}))`);
-                    termExplanations.push(`$ \\int ${joinSignedTerms([fmtTermTex(frac(a), `${b}^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`)])} $`);
+                    termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `${b}^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`)])} + ${cSym} $`);
                 } else if (kind === 'trig') {
                     const a = rnz(-5, 5);
                     const isSin = rnd(0, 1) === 1;
@@ -335,7 +387,7 @@ const generators = {
                     antiTerms.push(fmtTermTex(frac(outCoeff), outFn));
                     exprParts.push(`(${a}*${isSin ? 'sin' : 'cos'}(${v}))`);
                     antiExprParts.push(`(${outCoeff}*${isSin ? 'cos' : 'sin'}(${v}))`);
-                    termExplanations.push(`$ \\int ${joinSignedTerms([fmtTermTex(frac(a), inFn)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(outCoeff), outFn)])} $`);
+                    termExplanations.push(`Trig rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), inFn)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(outCoeff), outFn)])} + ${cSym} $`);
                 } else {
                     // Constant (integer or named constant like pi, cos(3), ln(2))
                     if (rnd(0, 1) === 0) {
@@ -344,14 +396,14 @@ const generators = {
                         antiTerms.push(fmtTermTex(frac(c), v));
                         exprParts.push(`(${c})`);
                         antiExprParts.push(`(${c}*${v})`);
-                        termExplanations.push(`Constant rule: $ \\int ${c}\\,d${v} = ${c}${v} $`);
+                        termExplanations.push(`Constant rule: $ \\int ${c}\\,d${v} = ${c}${v} + ${cSym} $`);
                     } else {
                         const c = getNamedConstant();
                         intTerms.push(fmtTermTex(frac(1), c.tex));
                         antiTerms.push(fmtTermTex(frac(1), `${c.tex}\\,${v}`));
                         exprParts.push(`(${c.expr})`);
                         antiExprParts.push(`(${c.expr}*${v})`);
-                        termExplanations.push(`$ ${c.tex} $ is a constant, so $ \\int ${c.tex}\\,d${v} = ${c.tex}\\,${v} $`);
+                        termExplanations.push(`Constant rule ($ ${c.tex} $ is constant): $ \\int ${c.tex}\\,d${v} = ${c.tex}\\,${v} + ${cSym} $`);
                     }
                 }
             }
@@ -360,10 +412,11 @@ const generators = {
             const tex = joinSignedTerms(intTerms);
             const antiExpr = antiExprParts.join(' + ');
             const antiTex = joinSignedTerms(antiTerms) + ' + C';
+            const cSumTex = Array.from({ length: numTerms }, (_, idx) => `C_{${idx + 1}}`).join(' + ');
             const steps = [
                 ...(numTerms > 1 ? [`Integrate term by term:`] : []),
                 ...termExplanations,
-                `Don't forget the constant of integration $ + C $`,
+                ...(numTerms > 1 ? [`Combine the terms and merge the constants of integration ($ ${cSumTex} = C $) into a single $ + C $.`] : []),
                 `Final Answer: $ ${antiTex} $`
             ];
             return { expr, tex, antiExpr, antiTex, steps, isDefinite: false };
@@ -507,15 +560,16 @@ const generators = {
                 const swap = rnd(0, 1) === 1;
                 const outC = swap ? { t: 'e', e: 'e' } : { t: '\\pi', e: 'pi' };
                 const inC = swap ? { t: '\\pi', e: 'pi' } : { t: 'e', e: 'e' };
+                const argTex = inC.t === '\\pi' ? `\\pi ${v}` : `${inC.t}${v}`;
                 const expr = `(${outC.e}*${fnName}(${inC.e}*${v}))`;
-                const tex = `${outC.t}\\${fnName}(${inC.t}${v})`;
+                const tex = `${outC.t}\\${fnName}(${argTex})`;
                 const antiExpr = `(${sign}(${outC.e}/${inC.e})*${outFn}(${inC.e}*${v}))`;
-                const antiTex = `${sign}\\frac{${outC.t}}{${inC.t}}\\${outFn}(${inC.t}${v}) + C`;
+                const antiTex = `${sign}\\frac{${outC.t}}{${inC.t}}\\${outFn}(${argTex}) + C`;
                 const steps = [
-                    `Treat $ ${outC.t} $ and $ ${inC.t} $ as constants. Let $ u = ${inC.t}${v} $, so $ du = ${inC.t}\\,d${v} $.`,
+                    `Treat $ ${outC.t} $ and $ ${inC.t} $ as constants. Let $ u = ${argTex} $, so $ du = ${inC.t}\\,d${v} $.`,
                     `Solve for $ d${v} $: $ d${v} = \\frac{du}{${inC.t}} $. Substitute: $ \\int ${outC.t}\\${fnName}(u) \\cdot \\frac{du}{${inC.t}} $`,
                     `Simplify and integrate: $ \\frac{${outC.t}}{${inC.t}}\\int \\${fnName}(u)\\,du = ${sign}\\frac{${outC.t}}{${inC.t}}\\${outFn}(u) + C $`,
-                    `Substitute back $ u = ${inC.t}${v} $`,
+                    `Substitute back $ u = ${argTex} $`,
                     `Final Answer: $ ${antiTex} $`
                 ];
                 return { expr, tex, antiExpr, antiTex, steps, isDefinite: false };
@@ -908,7 +962,7 @@ const generators = {
     parts: {
         generate: (v, diff) => {
             const patterns = diff === 'easy'
-                ? ['x_exp', 'ln_x', 'xk_lnx']
+                ? ['x_exp', 'x_trig', 'ln_x', 'xk_lnx']
                 : (diff === 'medium'
                     ? ['x_exp', 'x_trig', 'xk_lnx', 'ln_over_xk', 'x_over_ekx']
                     : (diff === 'hard'
@@ -1277,9 +1331,17 @@ const generators = {
                 const tex = `\\int_{${lo}}^{${hi}} \\left(${integrandTex}\\right)\\,d${v}`;
                 const antiTex = joinSignedTerms([fmtTermTex(F1, powTex(v, n + 1)), fmtTermTex(F2, v)]);
                 const ansTex = fracToTex(ansFrac);
+                const hiTerm1 = fracMul(F1, frac(Math.pow(hi, n + 1), 1));
+                const hiTerm2 = fracMul(F2, frac(hi, 1));
+                const loTerm1 = fracMul(F1, frac(Math.pow(lo, n + 1), 1));
+                const loTerm2 = fracMul(F2, frac(lo, 1));
+                const hiValF = valAt(hi), loValF = valAt(lo);
+                const subHi = `${fracToTex(F1)}(${hi})^{${n + 1}} ${b >= 0 ? '+' : '-'} ${Math.abs(b)}(${hi})`;
+                const subLo = `${fracToTex(F1)}(${lo})^{${n + 1}} ${b >= 0 ? '+' : '-'} ${Math.abs(b)}(${lo})`;
                 const steps = [
                     `Find an antiderivative: $ F(${v}) = ${antiTex} $`,
-                    `Evaluate $ F(${hi}) - F(${lo}) $`,
+                    `Substitute the limits $ F(${hi}) - F(${lo}) $: $ \\left[${subHi}\\right] - \\left[${subLo}\\right] $`,
+                    `Simplify arithmetic: $ \\left(${fracToTex(hiTerm1)} ${hiTerm2.n >= 0 ? '+' : '-'} ${fracToTex(frac(Math.abs(hiTerm2.n), hiTerm2.d))}\\right) - \\left(${fracToTex(loTerm1)} ${loTerm2.n >= 0 ? '+' : '-'} ${fracToTex(frac(Math.abs(loTerm2.n), loTerm2.d))}\\right) = ${fracToTex(hiValF)} - \\left(${fracToTex(loValF)}\\right) $`,
                     `Final Answer: $ ${ansTex} $`
                 ];
                 return { expr: `def_poly`, tex, antiExpr: fracToExpr(ansFrac), antiTex: ansTex, steps, isDefinite: true };
@@ -1312,9 +1374,16 @@ const generators = {
                 const rawAns = Math.round(evalAnti(b.hiVal) - evalAnti(b.loVal));
                 const tex = `\\int_{${b.lo}}^{${b.hi}} ${joinSignedTerms([fmtTermTex(frac(a), `\\${isSin ? 'sin' : 'cos'}(${v})`)])}\\,d${v}`;
                 const antiTex = joinSignedTerms([fmtTermTex(frac(isSin ? -a : a), `\\${isSin ? 'cos' : 'sin'}(${v})`)]);
+                const outFn = isSin ? 'cos' : 'sin';
+                const cVal = isSin ? -a : a;
+                const fHi = Math.round(evalAnti(b.hiVal));
+                const fLo = Math.round(evalAnti(b.loVal));
+                const trigHi = isSin ? (b.hi === '\\pi' ? -1 : 0) : (b.hi === '\\pi' ? 0 : 1);
+                const trigLo = isSin ? 1 : 0;
                 const steps = [
                     `Find an antiderivative: $ F(${v}) = ${antiTex} $`,
-                    `Evaluate $ F\\left(${b.hi}\\right) - F(${b.lo}) $`,
+                    `Substitute the limits $ F\\left(${b.hi}\\right) - F(${b.lo}) $: $ \\left[${cVal}\\${outFn}\\left(${b.hi}\\right)\\right] - \\left[${cVal}\\${outFn}(${b.lo})\\right] $`,
+                    `Evaluate trig values: $ ${cVal}(${trigHi}) - ${cVal}(${trigLo}) = ${fHi} - (${fLo}) $`,
                     `Final Answer: $ ${rawAns} $`
                 ];
                 return { expr: `def_trig`, tex, antiExpr: `${rawAns}`, antiTex: `${rawAns}`, steps, isDefinite: true };
@@ -1345,7 +1414,8 @@ const generators = {
                     `Use U-Substitution with $ u = ${v}^{2} + ${b} $, so $ du = 2${v}\\,d${v} $.`,
                     `Solve for $ d${v} $: $ d${v} = \\frac{du}{2${v}} $. Substitute into the integrand: $ ${c}${v} \\cdot u^{${n}} \\cdot \\frac{du}{2${v}} = ${m}u^{${n}}\\,du $.`,
                     `Change limits: $ ${v} = ${lo} \\implies u = ${uLo} $, and $ ${v} = ${hi} \\implies u = ${uHi} $.`,
-                    `Evaluate $ \\int_{${uLo}}^{${uHi}} ${m}u^{${n}}\\,du = \\left[${m / (n + 1)}u^{${n + 1}}\\right]_{${uLo}}^{${uHi}} $`,
+                    `Antiderivative: $ \\int_{${uLo}}^{${uHi}} ${m}u^{${n}}\\,du = \\left[${m / (n + 1)}u^{${n + 1}}\\right]_{${uLo}}^{${uHi}} $`,
+                    `Substitute limits: $ ${m / (n + 1)}(${uHi})^{${n + 1}} - ${m / (n + 1)}(${uLo})^{${n + 1}} = ${(m / (n + 1)) * Math.pow(uHi, n + 1)} - ${(m / (n + 1)) * Math.pow(uLo, n + 1)} $`,
                     `Final Answer: $ ${val} $`
                 ];
                 return { expr: `def_usub_pow`, tex, antiExpr: `${val}`, antiTex: `${val}`, steps, isDefinite: true };
@@ -1361,7 +1431,7 @@ const generators = {
                     `Use U-Substitution with $ u = ${v}^{2} $, so $ du = 2${v}\\,d${v} $.`,
                     `Solve for $ d${v} $: $ d${v} = \\frac{du}{2${v}} $. Substitute into the integrand: $ ${2 * a}${v} \\cdot e^{u} \\cdot \\frac{du}{2${v}} = ${aPrefix}e^{u}\\,du $.`,
                     `Limits: $ ${v} = 0 \\implies u = 0 $, $ ${v} = 1 \\implies u = 1 $.`,
-                    `Evaluate $ \\int_{0}^{1} ${aPrefix}e^{u}\\,du = ${aPrefix}e^{1} - ${a}e^{0} $`,
+                    `Antiderivative & substitute limits: $ \\left[${aPrefix}e^{u}\\right]_{0}^{1} = ${aPrefix}e^{1} - ${a}e^{0} = ${aPrefix}e - ${a}(1) $`,
                     `Final Answer: $ ${ansTex} $`
                 ];
                 return { expr: `def_usub_exp`, tex, antiExpr: ansExpr, antiTex: ansTex, steps, isDefinite: true };
@@ -1376,7 +1446,8 @@ const generators = {
                     `Use U-Substitution with $ u = \\sin(${v}) $, so $ du = \\cos(${v})\\,d${v} $.`,
                     `Solve for $ d${v} $: $ d${v} = \\frac{du}{\\cos(${v})} $. Substitute into the integrand: $ ${a}u^{${n}}\\cos(${v}) \\cdot \\frac{du}{\\cos(${v})} = ${a}u^{${n}}\\,du $.`,
                     `Limits: $ ${v} = 0 \\implies u = 0 $, $ ${v} = \\frac{\\pi}{2} \\implies u = 1 $.`,
-                    `Evaluate $ \\int_{0}^{1} ${a}u^{${n}}\\,du = \\left[${val}u^{${n + 1}}\\right]_{0}^{1} $`,
+                    `Antiderivative: $ \\int_{0}^{1} ${a}u^{${n}}\\,du = \\left[${val}u^{${n + 1}}\\right]_{0}^{1} $`,
+                    `Substitute limits: $ ${val}(1)^{${n + 1}} - ${val}(0)^{${n + 1}} = ${val} - 0 $`,
                     `Final Answer: $ ${val} $`
                 ];
                 return { expr: `def_usub_trig`, tex, antiExpr: `${val}`, antiTex: `${val}`, steps, isDefinite: true };
@@ -1391,7 +1462,7 @@ const generators = {
                 const steps = [
                     `Use Integration by Parts ($ \\int u\\,dv = uv - \\int v\\,du $):${ibpTable(uTex, duTex, `e^{${v}}\\,d${v}`, `e^{${v}}`)}`,
                     `Substitute: $ ${aPre}${v}e^{${v}} - \\int ${aPre}e^{${v}}\\,d${v} = ${aPre}${v}e^{${v}} - ${aPre}e^{${v}} $`,
-                    `Evaluate from $ 0 $ to $ 1 $: $ (${aPre}e - ${aPre}e) - (0 - ${a}) $`,
+                    `Substitute limits $ F(1) - F(0) $: $ \\left(${a}(1)e^{1} - ${a}e^{1}\\right) - \\left(${a}(0)e^{0} - ${a}e^{0}\\right) = (${aPre}e - ${aPre}e) - (0 - ${a}) $`,
                     `Final Answer: $ ${a} $`
                 ];
                 return { expr: `def_parts_exp`, tex, antiExpr: `${a}`, antiTex: `${a}`, steps, isDefinite: true };
@@ -1404,7 +1475,7 @@ const generators = {
                 const steps = [
                     `Use Integration by Parts ($ \\int u\\,dv = uv - \\int v\\,du $):${ibpTable(`\\ln(${v})`, `\\frac{1}{${v}}\\,d${v}`, `${aPre}\\,d${v}`, `${aPre}${v}`)}`,
                     `Substitute: $ ${aPre}${v}\\ln(${v}) - \\int ${aPre}${v} \\cdot \\frac{1}{${v}}\\,d${v} = ${aPre}${v}\\ln(${v}) - ${aPre}${v} $`,
-                    `Evaluate from $ 1 $ to $ e $: $ (${aPre}e - ${aPre}e) - (0 - ${a}) $`,
+                    `Substitute limits $ F(e) - F(1) $: $ \\left(${aPre}e\\ln(e) - ${aPre}e\\right) - \\left(${a}(1)\\ln(1) - ${a}(1)\\right) = (${aPre}e - ${aPre}e) - (0 - ${a}) $`,
                     `Final Answer: $ ${a} $`
                 ];
                 return { expr: `def_parts_ln`, tex, antiExpr: `${a}`, antiTex: `${a}`, steps, isDefinite: true };
@@ -1419,7 +1490,7 @@ const generators = {
                     `First substitute $ w = ${v}^{2} $, so $ dw = 2${v}\\,d${v} $ ($ d${v} = \\frac{dw}{2${v}} $). With limits $ ${v} = 0 \\to 0 $ and $ ${v} = 1 \\to 1 $: $ \\int_{0}^{1} ${aPre}w e^{w}\\,dw $.`,
                     `Apply Integration by Parts:${ibpTable(`${aPre}w`, `${aPre}\\,dw`, `e^{w}\\,dw`, `e^{w}`)}`,
                     `Substitute: $ \\left[${aPre}w e^{w} - ${aPre}e^{w}\\right]_{0}^{1} = \\left[${aPre}(w - 1)e^{w}\\right]_{0}^{1} $.`,
-                    `Evaluate: $ 0 - (-${a}) = ${a} $`,
+                    `Substitute limits: $ ${a}(1 - 1)e^{1} - ${a}(0 - 1)e^{0} = 0 - (-${a}) = ${a} $`,
                     `Final Answer: $ ${a} $`
                 ];
                 return { expr: `def_both_x3exp`, tex, antiExpr: `${a}`, antiTex: `${a}`, steps, isDefinite: true };
@@ -1435,7 +1506,7 @@ const generators = {
                     `First substitute $ w = ${v}^{2} $, so $ dw = 2${v}\\,d${v} $ ($ d${v} = \\frac{dw}{2${v}} $). With limits $ 0 \\to 0 $ and $ \\sqrt{\\pi} \\to \\pi $: $ \\int_{0}^{\\pi} ${aPre}w\\sin(w)\\,dw $.`,
                     `Apply Integration by Parts:${ibpTable(`${aPre}w`, `${aPre}\\,dw`, `\\sin(w)\\,dw`, `-\\cos(w)`)}`,
                     `Substitute: $ \\left[-${aPre}w\\cos(w) + ${aPre}\\sin(w)\\right]_{0}^{\\pi} $.`,
-                    `Evaluate: $ ${aPre}(0 - \\pi(-1)) - 0 = ${ansTex} $`,
+                    `Substitute limits: $ \\left(-${aPre}\\pi\\cos(\\pi) + ${aPre}\\sin(\\pi)\\right) - \\left(-${aPre}(0)\\cos(0) + ${aPre}\\sin(0)\\right) = ${aPre}(\\pi + 0) - 0 = ${ansTex} $`,
                     `Final Answer: $ ${ansTex} $`
                 ];
                 return { expr: `def_both_x3sin`, tex, antiExpr: `${a}*pi`, antiTex: ansTex, steps, isDefinite: true };
@@ -1447,7 +1518,9 @@ const generators = {
             const tex = `\\int_{0}^{1} ${a === 1 ? '' : a}e^{\\sqrt{${v}}}\\,d${v}`;
             const steps = [
                 `First substitute $ w = \\sqrt{${v}} $ ($ ${v} = w^{2} $, $ d${v} = 2w\\,dw $, limits $ 0 \\to 1 $): $ \\int_{0}^{1} ${val}w e^{w}\\,dw $.`,
-                `Use Integration by Parts: $ \\left[${val}(w - 1)e^{w}\\right]_{0}^{1} = 0 - (-${val}) $.`,
+                `Apply Integration by Parts:${ibpTable(`${val}w`, `${val}\\,dw`, `e^{w}\\,dw`, `e^{w}`)}`,
+                `Substitute: $ \\left[${val}w e^{w} - ${val}e^{w}\\right]_{0}^{1} = \\left[${val}(w - 1)e^{w}\\right]_{0}^{1} $.`,
+                `Substitute limits: $ ${val}(1 - 1)e^{1} - ${val}(0 - 1)e^{0} = 0 - (-${val}) $`,
                 `Final Answer: $ ${val} $`
             ];
             return { expr: `def_both_esqrt`, tex, antiExpr: `${val}`, antiTex: `${val}`, steps, isDefinite: true };
@@ -1459,7 +1532,7 @@ const generators = {
             // Combined Techniques: IBP + U-Substitution (nested or side-by-side sums like Q37, Q38, Q45)
             let patterns;
             if (diff === 'easy') {
-                patterns = ['sum_ibp_usub_exp', 'ln_linear'];
+                patterns = ['sum_ibp_usub_exp', 'sum_ibp_ln_usub', 'ln_linear'];
             } else if (diff === 'medium') {
                 patterns = ['sum_ibp_usub_ln', 'sum_ibp_usub_exp2', 'sum_ibp_usub_exp', 'x3_ex2', 'x3_trigx2'];
             } else if (diff === 'hard') {
@@ -1489,6 +1562,36 @@ const generators = {
                     `First term (IBP):${ibpTable(uTex, duTex, `e^{${v}}\\,d${v}`, `e^{${v}}`)}Gives $ ${joinSignedTerms([fmtTermTex(frac(a), `${v}e^{${v}}`), fmtTermTex(frac(-a), `e^{${v}}`)])} $.`,
                     `Second term (U-Sub): let $ w = ${k}${v} $, $ dw = ${k}\\,d${v} $ ($ d${v} = \\frac{dw}{${k}} $). Substitute: $ \\int e^{w} \\cdot \\frac{dw}{${k}} = ${joinSignedTerms([fmtTermTex(kF, `e^{${k}${v}}`)])} $.`,
                     `Third term (Constant): $ -\\int ${c}\\,d${v} = -${c}${v} $.`,
+                    `Final Answer: $ ${antiTex} $`
+                ];
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
+            }
+
+            if (pat === 'sum_ibp_ln_usub') {
+                // e.g. int 2 ln(x) + 6 e^(3x) dx
+                const a = rnz(-4, 4), k = rnd(2, 4), m = rnz(-3, 3);
+                const b = m * k;
+                const expr = `(${a}*log(${v}) + ${b}*e^(${k}*${v}))`;
+                const tex = joinSignedTerms([
+                    fmtTermTex(frac(a), `\\ln(${v})`),
+                    fmtTermTex(frac(b), `e^{${k}${v}}`)
+                ]);
+                const antiExpr = `(${a}*${v}*log(${v}) - ${a}*${v} + ${m}*e^(${k}*${v}))`;
+                const antiTex = joinSignedTerms([
+                    fmtTermTex(frac(a), `${v}\\ln(${v})`),
+                    fmtTermTex(frac(-a), v),
+                    fmtTermTex(frac(m), `e^{${k}${v}}`)
+                ]) + ' + C';
+                const dvTex = `${a === 1 ? '' : (a === -1 ? '-' : a)}\\,d${v}`;
+                const vTex = joinSignedTerms([fmtTermTex(frac(a), v)]);
+                const firstTermTex = joinSignedTerms([fmtTermTex(frac(a), `\\ln(${v})`)]);
+                const secondSign = b >= 0 ? '+' : '-';
+                const secondAbsTex = joinSignedTerms([fmtTermTex(frac(Math.abs(b)), `e^{${k}${v}}`)]);
+                const secondResTex = joinSignedTerms([fmtTermTex(frac(m), `e^{${k}${v}}`)]);
+                const steps = [
+                    `Split into two terms: $ \\int ${firstTermTex}\\,d${v} ${secondSign} \\int ${secondAbsTex}\\,d${v} $.`,
+                    `First term (IBP):${ibpTable(`\\ln(${v})`, `\\frac{1}{${v}}\\,d${v}`, dvTex, vTex)}Gives $ ${joinSignedTerms([fmtTermTex(frac(a), `${v}\\ln(${v})`), fmtTermTex(frac(-a), v)])} $.`,
+                    `Second term (U-Sub): let $ w = ${k}${v} $, $ dw = ${k}\\,d${v} $ ($ d${v} = \\frac{dw}{${k}} $). Substitute: $ \\int ${b}e^{w} \\cdot \\frac{dw}{${k}} = ${secondResTex} $.`,
                     `Final Answer: $ ${antiTex} $`
                 ];
                 return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
@@ -1585,7 +1688,7 @@ const generators = {
             }
 
             if (pat === 'ln_linear') {
-                const k = rnd(2, 4), b = rnz(-5, 5), m = rnz(-3, 3);
+                const k = rnd(2, 4), b = rnd(1, 7), m = rnz(-3, 3);
                 const a = m * k;
                 const wTex = joinSignedTerms([fmtTermTex(frac(k), v), fmtTermTex(frac(b), '')]);
                 const wExpr = `(${k}*${v} + ${b})`;
@@ -1771,9 +1874,116 @@ function getCorrectTex(steps, fallback) {
     return fallback || '0';
 }
 
+const EQUIV_TEST_POINTS = [0.2, 0.45, 0.85, 1.35, 2.05, 2.75, 3.45];
+
+function splitConstC(tex) {
+    if (!tex) return { core: '', hasC: false };
+    const m = tex.match(/\s*\+\s*C\s*$/);
+    if (m) return { core: tex.slice(0, m.index).trim(), hasC: true };
+    return { core: tex.trim(), hasC: false };
+}
+
+function latexToMathExpr(tex) {
+    if (!tex || typeof math === 'undefined') return null;
+    try {
+        let s = splitConstC(tex).core;
+        s = s.replace(/\\left/g, '').replace(/\\right/g, '');
+        s = s.replace(/\\,/g, ' ').replace(/\\cdot/g, '*');
+        s = s.replace(/\\pi\b/g, '(pi)');
+        // Convert \ln|...| (handle one nested level like \ln|\ln(x)|)
+        s = s.replace(/\\ln\s*\|([^|]+)\|/g, 'log(abs($1))');
+        s = s.replace(/\\ln\s*\(/g, 'log(');
+        // Convert \sqrt[n]{...} and \sqrt{...}
+        s = s.replace(/\\sqrt\[([^\]]+)\]\{([^{}]+)\}/g, '(($2)^(1/($1)))');
+        for (let pass = 0; pass < 4; pass++) {
+            s = s.replace(/\\sqrt\{([^{}]+)\}/g, 'sqrt($1)');
+        }
+        // Convert \frac{a}{b} (iteratively for nested braces)
+        for (let pass = 0; pass < 6; pass++) {
+            const next = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '(($1)/($2))');
+            if (next === s) break;
+            s = next;
+        }
+        // Convert \sin^{n}(arg) / \cos^{n}(arg) / \ln^{n}(arg) -> (sin(arg))^(n)
+        s = s.replace(/\\(sin|cos)\^\{([^{}]+)\}\(([^()]+)\)/g, '($1($3))^($2)');
+        s = s.replace(/\\(sin|cos)\^([0-9]+)\(([^()]+)\)/g, '($1($3))^($2)');
+        s = s.replace(/log\^\{([^{}]+)\}\(([^()]+)\)/g, '(log($2))^($1)');
+        s = s.replace(/log\^([0-9]+)\(([^()]+)\)/g, '(log($2))^($1)');
+        s = s.replace(/\\sin/g, 'sin').replace(/\\cos/g, 'cos');
+        // Replace remaining curly braces used for grouping exponents
+        s = s.replace(/\{/g, '(').replace(/\}/g, ')');
+        if (s.includes('\\')) return null; // unparsed LaTeX command
+        // Implicit multiplication
+        s = s.replace(/(\d)\s*([a-z(])/g, '$1*$2');
+        s = s.replace(/\)\s*(\()/g, ')*$1');
+        s = s.replace(/\)\s*([a-z0-9])/g, ')*$1');
+        s = s.replace(/\b([xte])\s*(?=(sin|cos|log|sqrt|abs|pi|[xte])\b)/g, '$1*');
+        s = s.replace(/\b([xt])\s*\(/g, '$1*(');
+        math.compile(s);
+        return s;
+    } catch (e) {
+        return null;
+    }
+}
+
+function isExprValid(expr, varName, isDefinite) {
+    if (!expr || typeof math === 'undefined') return false;
+    try {
+        const code = math.compile(expr);
+        if (isDefinite) {
+            const v = code.evaluate({});
+            return typeof v === 'number' && !isNaN(v) && isFinite(v);
+        }
+        let ok = 0;
+        for (const pt of EQUIV_TEST_POINTS) {
+            try {
+                const v = code.evaluate({ [varName]: pt });
+                if (typeof v === 'number' && !isNaN(v) && isFinite(v)) ok++;
+            } catch (e) {}
+        }
+        return ok >= 3;
+    } catch (e) {
+        return false;
+    }
+}
+
+function areExpressionsEquivalent(exprA, exprB, varName, isDefinite) {
+    if (!exprA || !exprB || typeof math === 'undefined') return false;
+    try {
+        const codeA = math.compile(exprA);
+        const codeB = math.compile(exprB);
+        if (isDefinite) {
+            const a = codeA.evaluate({});
+            const b = codeB.evaluate({});
+            if (typeof a !== 'number' || typeof b !== 'number' || !isFinite(a) || !isFinite(b)) return false;
+            return abs(a - b) <= 1e-4 * Math.max(1, abs(a), abs(b));
+        }
+        const diffs = [];
+        for (const pt of EQUIV_TEST_POINTS) {
+            try {
+                const a = codeA.evaluate({ [varName]: pt });
+                const b = codeB.evaluate({ [varName]: pt });
+                if (typeof a !== 'number' || typeof b !== 'number' || !isFinite(a) || !isFinite(b)) continue;
+                diffs.push({ d: a - b, scale: Math.max(1, abs(a), abs(b)) });
+            } catch (e) {}
+        }
+        if (diffs.length < 3) return true; // conservatively reject if not enough overlap points
+        const base = diffs[0].d;
+        for (let i = 1; i < diffs.length; i++) {
+            const tol = 1e-3 * Math.max(1, abs(base), diffs[i].scale);
+            if (abs(diffs[i].d - base) > tol) return false;
+        }
+        return true;
+    } catch (e) {
+        return true; // conservatively reject on evaluation error
+    }
+}
+
 function createDistractorFromError(tex, variant = 0) {
     if (!tex) return null;
-    let dist = tex;
+    const { core, hasC } = splitConstC(tex);
+    if (!core) return null;
+    let dist = core;
     if (variant === 0) {
         if (dist.includes(' + ')) dist = dist.replace(' + ', ' - ');
         else if (dist.includes(' - ')) dist = dist.replace(' - ', ' + ');
@@ -1784,48 +1994,101 @@ function createDistractorFromError(tex, variant = 0) {
         else if (/\^\{?([2-9])\}?/.test(dist)) dist = dist.replace(/\^\{?([2-9])\}?/, (m, p) => `^{${parseInt(p, 10) + 1}}`);
         else dist = dist.startsWith('-') ? dist.substring(1).trim() : '-' + dist;
     } else {
-        if (/\b([2-9])\b/.test(dist)) dist = dist.replace(/\b([2-9])\b/, (m) => String(parseInt(m, 10) + 1));
-        else dist = `2\\left(${dist}\\right)`;
+        // Flip leading sign or double when single term
+        if (dist.startsWith('-')) dist = dist.substring(1).trim();
+        else dist = '-' + dist;
     }
-    return dist !== tex ? dist : null;
+    if (dist === core) return null;
+    return hasC ? `${dist} + C` : dist;
 }
 
-function generateDistractors(rule, varName, difficulty, correctTex, count = 4) {
-    const list = new Set();
-    for (let v = 0; v < 3; v++) {
-        const d = createDistractorFromError(correctTex, v);
-        if (d && d !== correctTex) list.add(d);
+function generateDistractors(rule, varName, difficulty, correctTex, correctExpr, isDefinite, count = 4) {
+    const accepted = [{ tex: correctTex, expr: correctExpr }];
+    const { core, hasC } = splitConstC(correctTex);
+
+    function tryAdd(candTex, candExpr) {
+        if (!candTex) return false;
+        candTex = simplifyLatexFractions(candTex);
+        if (candTex === correctTex) return false;
+        if (accepted.some(a => a.tex === candTex)) return false;
+        const resolvedExpr = candExpr || latexToMathExpr(candTex);
+        if (!resolvedExpr) return false;
+        if (!isExprValid(resolvedExpr, varName, isDefinite)) return false;
+        for (const prev of accepted) {
+            if (areExpressionsEquivalent(resolvedExpr, prev.expr, varName, isDefinite)) return false;
+        }
+        accepted.push({ tex: candTex, expr: resolvedExpr });
+        return true;
     }
-    let retries = 15;
-    while (list.size < count && retries-- > 0) {
+
+    // 1. Plausible sign/trig/exponent mutations (only on core, preserving + C)
+    for (let v = 0; v < 3 && accepted.length - 1 < count; v++) {
+        const dTex = createDistractorFromError(correctTex, v);
+        if (dTex) tryAdd(dTex, null);
+    }
+
+    // 2. Sibling problems from the same generator (already have exact antiExpr)
+    let retries = 45;
+    while (accepted.length - 1 < count && retries-- > 0) {
         try {
             const sib = generators[rule].generate(varName, difficulty);
+            if (Boolean(sib.isDefinite) !== Boolean(isDefinite)) continue;
             const sibTex = getCorrectTex(sib.steps, sib.antiTex);
-            if (sibTex && sibTex !== correctTex) list.add(sibTex);
+            tryAdd(sibTex, sib.antiExpr);
         } catch (e) {}
     }
-    let mult = 2;
-    while (list.size < count) {
-        const fb = `${mult}(${correctTex})`;
-        if (fb !== correctTex) list.add(fb);
-        mult++;
+
+    // 3. Guaranteed distinct scaled/shifted fallbacks with exact math expressions
+    const scales = [
+        { tex: (c) => `-\\left(${c}\\right)`, expr: (e) => `(-1*(${e}))` },
+        { tex: (c) => `2\\left(${c}\\right)`, expr: (e) => `(2*(${e}))` },
+        { tex: (c) => `\\frac{1}{2}\\left(${c}\\right)`, expr: (e) => `(0.5*(${e}))` },
+        { tex: (c) => `3\\left(${c}\\right)`, expr: (e) => `(3*(${e}))` },
+        { tex: (c) => `-2\\left(${c}\\right)`, expr: (e) => `(-2*(${e}))` },
+        { tex: (c) => `4\\left(${c}\\right)`, expr: (e) => `(4*(${e}))` }
+    ];
+    for (const sc of scales) {
+        if (accepted.length - 1 >= count) break;
+        const fbTex = hasC ? `${sc.tex(core)} + C` : sc.tex(core);
+        tryAdd(fbTex, sc.expr(correctExpr));
     }
-    return Array.from(list).slice(0, count);
+    let bump = 1;
+    while (accepted.length - 1 < count && bump < 20) {
+        if (isDefinite) {
+            tryAdd(`${core} + ${bump}`, `(${correctExpr}) + ${bump}`);
+        } else {
+            tryAdd(`${core} + ${bump}${varName} + C`, `(${correctExpr}) + ${bump}*${varName}`);
+        }
+        bump++;
+    }
+    // Absolute last-resort guarantee of 4 distinct distractors even if domain is tiny
+    let safeIdx = 1;
+    while (accepted.length - 1 < count) {
+        const fbTex = isDefinite ? `${safeIdx * 7}` : `${safeIdx}${varName}^{2} + C`;
+        const fbExpr = isDefinite ? `${safeIdx * 7}` : `(${safeIdx}*${varName}^2)`;
+        if (!accepted.some(a => a.tex === fbTex)) {
+            accepted.push({ tex: fbTex, expr: fbExpr });
+        }
+        safeIdx++;
+    }
+
+    return accepted.slice(1, count + 1);
 }
 
-function generateQuizOptions(rule, varName, difficulty, correctTex) {
+function generateQuizOptions(rule, varName, difficulty, correctTex, correctExpr, isDefinite) {
+    correctTex = simplifyLatexFractions(correctTex);
     const isNoneCorrect = (rnd(0, 3) === 0);
-    const distractors = generateDistractors(rule, varName, difficulty, correctTex, 4);
+    const distractors = generateDistractors(rule, varName, difficulty, correctTex, correctExpr, isDefinite, 4);
     let options = [];
     let correctOptionId = 'E';
 
     if (isNoneCorrect) {
         options = [
-            { id: 'A', text: distractors[0], isNone: false },
-            { id: 'B', text: distractors[1], isNone: false },
-            { id: 'C', text: distractors[2], isNone: false },
-            { id: 'D', text: distractors[3], isNone: false },
-            { id: 'E', text: 'None of the above', isNone: true }
+            { id: 'A', text: distractors[0].tex, expr: distractors[0].expr, isNone: false },
+            { id: 'B', text: distractors[1].tex, expr: distractors[1].expr, isNone: false },
+            { id: 'C', text: distractors[2].tex, expr: distractors[2].expr, isNone: false },
+            { id: 'D', text: distractors[3].tex, expr: distractors[3].expr, isNone: false },
+            { id: 'E', text: 'None of the above', expr: null, isNone: true }
         ];
     } else {
         const letters = ['A', 'B', 'C', 'D'];
@@ -1833,21 +2096,125 @@ function generateQuizOptions(rule, varName, difficulty, correctTex) {
         correctOptionId = letters[correctIdx];
         let dIdx = 0;
         for (let i = 0; i < 4; i++) {
-            options.push({
-                id: letters[i],
-                text: i === correctIdx ? correctTex : distractors[dIdx++],
-                isNone: false
-            });
+            if (i === correctIdx) {
+                options.push({ id: letters[i], text: correctTex, expr: correctExpr, isNone: false });
+            } else {
+                const d = distractors[dIdx++];
+                options.push({ id: letters[i], text: d.tex, expr: d.expr, isNone: false });
+            }
         }
-        options.push({ id: 'E', text: 'None of the above', isNone: true });
+        options.push({ id: 'E', text: 'None of the above', expr: null, isNone: true });
     }
-    return { options, correctOptionId, isNoneCorrect, correctTex };
+    return { options, correctOptionId, isNoneCorrect, correctTex, correctExpr };
+}
+
+function renderInlineMath(str) {
+    if (!str) return '';
+    return str.replace(/\$([^\$]+)\$/g, (_, m) => katex.renderToString(m.trim(), { throwOnError: false }));
+}
+
+function buildTieredHints(rule, steps, isDefinite) {
+    const safeSteps = (steps || []).slice(0, Math.max(0, (steps || []).length - 1));
+    // Tier 1: Technique
+    const techNames = {
+        basic: 'Try **Basic Antiderivative Rules** — integrate term by term after any algebraic rewrite.',
+        usub: 'Try **U-Substitution** — look for an inner function whose derivative also appears in the integrand.',
+        parts: 'Try **Integration by Parts** ($ \\int u\\,dv = uv - \\int v\\,du $) using LIATE to pick $ u $ and $ dv $.',
+        definite: 'This is a **Definite Integral** — first find the antiderivative $ F(x) $ (using basic rules, U-Sub, or IBP), then evaluate $ F(b) - F(a) $.',
+        combined: 'Try **Combined Techniques** — this uses both **U-Substitution** and **Integration by Parts** (either split into separate terms or substitute first).'
+    };
+    const h1 = `<strong>Hint 1 (Technique):</strong> ${(techNames[rule] || techNames.basic).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')}`;
+
+    // Tier 2: Choice of u (or u and dv)
+    let h2 = '';
+    if (rule === 'usub') {
+        const s0 = safeSteps[0] || '';
+        const uMatch = s0.match(/Let \$ (u = [^$]+) \$/);
+        h2 = uMatch
+            ? `<strong>Hint 2 (Choose u):</strong> Try setting $ ${uMatch[1]} $, then compute $ du $.`
+            : `<strong>Hint 2 (Choose u):</strong> ${s0}`;
+    } else if (rule === 'parts') {
+        const tableStep = safeSteps.find(s => s.includes('ibp-table')) || '';
+        const uM = tableStep.match(/u =<\/span> \$ ([^$]+) \$/);
+        const dvM = tableStep.match(/dv =<\/span> \$ ([^$]+) \$/);
+        h2 = (uM && dvM)
+            ? `<strong>Hint 2 (Choose u and dv):</strong> Let $ u = ${uM[1]} $ and $ dv = ${dvM[1]} $. Differentiate $ u $ and integrate $ dv $.`
+            : `<strong>Hint 2 (Choose u and dv):</strong> Pick the function that simplifies under differentiation as $ u $, and the rest as $ dv $.`;
+    } else if (rule === 'combined') {
+        const s0 = safeSteps[0] || '';
+        h2 = `<strong>Hint 2 (First step):</strong> ${s0}`;
+    } else if (rule === 'definite') {
+        const s0 = safeSteps[0] || '';
+        const uMatch = s0.match(/\$ ([uw] = [^$]+) \$/);
+        if (uMatch) {
+            h2 = `<strong>Hint 2 (Choose substitution):</strong> Try $ ${uMatch[1]} $, find the differential, and update the limits of integration.`;
+        } else if (s0.includes('ibp-table')) {
+            const uM = s0.match(/u =<\/span> \$ ([^$]+) \$/);
+            const dvM = s0.match(/dv =<\/span> \$ ([^$]+) \$/);
+            h2 = (uM && dvM)
+                ? `<strong>Hint 2 (Choose u and dv):</strong> Let $ u = ${uM[1]} $ and $ dv = ${dvM[1]} $.`
+                : `<strong>Hint 2 (Antiderivative):</strong> Apply Integration by Parts to find $ F(x) $.`;
+        } else {
+            h2 = `<strong>Hint 2 (Antiderivative):</strong> ${s0}`;
+        }
+    } else {
+        const sFirst = safeSteps.find(s => s.includes('$')) || safeSteps[0] || 'Apply the power rule to each term.';
+        h2 = `<strong>Hint 2 (First term):</strong> ${sFirst}`;
+    }
+
+    // Tier 3: Setup (before final evaluation)
+    let h3 = '';
+    if (rule === 'usub') {
+        const setup = safeSteps[1] || safeSteps[0] || '';
+        h3 = `<strong>Hint 3 (Setup):</strong> ${setup}`;
+    } else if (rule === 'parts') {
+        const setup = safeSteps[2] || safeSteps[1] || safeSteps[0] || '';
+        h3 = `<strong>Hint 3 (Setup):</strong> ${setup}`;
+    } else if (rule === 'definite') {
+        const setup = safeSteps[1] || safeSteps[0] || '';
+        h3 = `<strong>Hint 3 (Setup):</strong> ${setup}`;
+    } else if (rule === 'combined') {
+        const setup = safeSteps[1] || safeSteps[0] || '';
+        h3 = `<strong>Hint 3 (Setup):</strong> ${setup}`;
+    } else {
+        const setup = safeSteps.length >= 2 ? safeSteps[Math.min(2, safeSteps.length - 1)] : (safeSteps[0] || '');
+        h3 = `<strong>Hint 3 (Next step):</strong> ${setup}`;
+    }
+
+    return [h1, h2, h3];
+}
+
+function buildWrongAnswerDetail(rawInput, prob) {
+    if (!prob) return '';
+    if (prob.isDefinite) {
+        const fba = typeof katex !== 'undefined' ? katex.renderToString('F(b) - F(a)', { throwOnError: false }) : 'F(b) - F(a)';
+        return `<div class="wrong-detail">Tip: Check your signs and verify you evaluated upper limit minus lower limit (${fba}).</div>`;
+    }
+    if (typeof math === 'undefined' || typeof katex === 'undefined' || !prob.integrandTex) return '';
+    try {
+        let userNorm = normalizeIntegralInput(rawInput);
+        if (!userNorm) return '';
+        // Simplify log(abs(u)) -> log(u) only for readable symbolic differentiation
+        userNorm = userNorm.replace(/log\s*\(\s*abs\s*\(([^()]+)\)\s*\)/g, 'log($1)');
+        const derivNode = math.simplify(math.derivative(userNorm, prob.varName));
+        const derivTex = derivNode.toTex({ parenthesis: 'auto' });
+        const dHtml = katex.renderToString(`\\frac{d}{d${prob.varName}}\\text{(yours)} = ${derivTex}`, { throwOnError: false });
+        const tHtml = katex.renderToString(`\\text{Target integrand} = ${prob.integrandTex}`, { throwOnError: false });
+        return `<div class="wrong-detail deriv-compare"><div>${dHtml}</div><div>${tHtml}</div></div>`;
+    } catch (e) {
+        return '';
+    }
 }
 
 function generateProblem(retries = 5) {
     if (retries <= 0) return null;
-    const activeRules = Object.keys(state.rules).filter(r => state.rules[r]);
-    if (activeRules.length === 0) return null;
+    let activeRules = Object.keys(state.rules).filter(r => state.rules[r]);
+    if (state.mode === 'ruleIdentification') {
+        activeRules = activeRules.filter(r => r !== 'definite');
+    }
+    if (activeRules.length === 0) {
+        activeRules = ['basic', 'usub'];
+    }
 
     const rule = activeRules[rnd(0, activeRules.length - 1)];
     const v = getVar();
@@ -1860,19 +2227,23 @@ function generateProblem(retries = 5) {
         return generateProblem(retries - 1);
     }
 
-    const displayTex = state.mode === 'ruleIdentification'
-        ? (gen.isDefinite
-            ? `\\text{Which technique fits } ${gen.tex}\\text{?}`
-            : `\\text{Which technique fits } \\int ${gen.tex}\\,d${v}\\text{?}`)
-        : (gen.isDefinite
-            ? gen.tex
-            : `\\int \\left(${gen.tex}\\right)\\,d${v}`);
+    const promptText = state.mode === 'ruleIdentification'
+        ? 'Which integration technique fits this integral?'
+        : '';
+    const cleanIntegrandTex = simplifyLatexFractions(gen.tex);
+    const displayTex = gen.isDefinite
+        ? cleanIntegrandTex
+        : `\\int \\left(${cleanIntegrandTex}\\right)\\,d${v}`;
 
-    const correctTex = getCorrectTex(gen.steps, gen.antiTex);
+    const correctTex = simplifyLatexFractions(getCorrectTex(gen.steps, gen.antiTex));
+    const cleanSteps = (gen.steps || []).map(st => simplifyLatexFractions(st));
     const prob = {
         expr: gen.expr,
+        integrandTex: cleanIntegrandTex,
+        prompt: promptText,
         tex: displayTex,
-        steps: gen.steps,
+        steps: cleanSteps,
+        hints: buildTieredHints(rule, cleanSteps, !!gen.isDefinite),
         correctExpr: gen.antiExpr,
         correctTex,
         varName: v,
@@ -1880,7 +2251,7 @@ function generateProblem(retries = 5) {
         rules: gen.rules || [rule],
         isDefinite: !!gen.isDefinite
     };
-    prob.quizData = generateQuizOptions(rule, v, state.difficulty, correctTex);
+    prob.quizData = generateQuizOptions(rule, v, state.difficulty, correctTex, gen.antiExpr, !!gen.isDefinite);
     return prob;
 }
 
@@ -1929,6 +2300,7 @@ function checkIntegralAnswer(userRaw, prob) {
     // For indefinite integrals, F_user(x) - F_correct(x) must be constant across test points!
     const testPoints = [0.4, 0.9, 1.4, 2.1, 2.8, 3.5];
     const diffs = [];
+    let maxCorrectScale = 1;
     for (const pt of testPoints) {
         const scope = { [prob.varName]: pt };
         try {
@@ -1936,6 +2308,7 @@ function checkIntegralAnswer(userRaw, prob) {
             const cVal = correctCode.evaluate(scope);
             if (typeof cVal !== 'number' || isNaN(cVal) || !isFinite(cVal)) continue;
             if (typeof uVal !== 'number' || isNaN(uVal) || !isFinite(uVal)) return { isCorrect: false };
+            maxCorrectScale = Math.max(maxCorrectScale, abs(cVal));
             diffs.push(uVal - cVal);
         } catch (e) {
             continue;
@@ -1943,8 +2316,10 @@ function checkIntegralAnswer(userRaw, prob) {
     }
     if (diffs.length < 3) return { isCorrect: false, error: 'eval_error' };
     const baseDiff = diffs[0];
+    // Scale tolerance by the true antiderivative's magnitude (not baseDiff, so typing a huge constant can't cheat)
+    const tol = 1e-4 * maxCorrectScale;
     for (let i = 1; i < diffs.length; i++) {
-        if (abs(diffs[i] - baseDiff) > 1e-4 * Math.max(1, abs(baseDiff))) {
+        if (abs(diffs[i] - baseDiff) > tol) {
             return { isCorrect: false };
         }
     }
@@ -1952,10 +2327,40 @@ function checkIntegralAnswer(userRaw, prob) {
 }
 
 // Rendering
+window.updateLivePreview = function() {
+    const inp = document.getElementById('answer-input');
+    const prev = document.getElementById('live-preview');
+    if (!inp || !prev) return;
+    const raw = inp.value.trim();
+    if (!raw) {
+        prev.innerHTML = '';
+        prev.classList.remove('visible');
+        return;
+    }
+    try {
+        let norm = normalizeIntegralInput(raw);
+        if (!norm) { prev.innerHTML = ''; prev.classList.remove('visible'); return; }
+        const hasC = /[+\-]\s*c\s*$/i.test(raw);
+        const node = math.parse(norm);
+        const tex = node.toTex({ parenthesis: 'auto' }) + (hasC ? ' + C' : '');
+        prev.innerHTML = `<span class="live-preview-label">Preview:</span> ${katex.renderToString(tex, { throwOnError: false })}`;
+        prev.classList.add('visible');
+    } catch (e) {
+        prev.innerHTML = `<span class="live-preview-label">Preview:</span> <span class="live-preview-pending">...</span>`;
+        prev.classList.add('visible');
+    }
+};
+
 function render() {
     const existingInput = document.getElementById('answer-input');
+    let savedSelStart = null;
+    let savedSelEnd = null;
     if (existingInput && !state.waitingForNext && !state.focusPending) {
         state.currentInput = existingInput.value;
+        if (document.activeElement === existingInput) {
+            savedSelStart = existingInput.selectionStart;
+            savedSelEnd = existingInput.selectionEnd;
+        }
     }
 
     const xpNeeded = getXpForLevel(state.level);
@@ -1963,40 +2368,140 @@ function render() {
 
     const app = document.getElementById('app');
     app.innerHTML = `
-        <div class="header fade-in" style="margin-top: 1rem;">
-            <h1>Integral Practice</h1>
-            <p>Master your calculus skills</p>
-        </div>
-
-        <div class="score-board fade-in">
-            <div>Score: <span class="stats-value">${state.score}</span></div>
-            <div>Streak: <span class="stats-value">${state.streak}</span></div>
-            ${state.timerActive ? `<div>Time: <span class="stats-value" id="timer-display" style="color: ${state.timeLeft <= 10 ? '#ef4444' : ''}">${Math.floor(state.timeLeft / 60)}:${(state.timeLeft % 60).toString().padStart(2, '0')}</span></div>` : ''}
-        </div>
-
-        <div class="stats-board fade-in" style="display: flex; justify-content: center; gap: 2rem; margin-bottom: 1.5rem; color: #94a3b8; font-size: 0.9rem;">
-            <div>High Score: <span style="color: #cbd5e1">${state.highScore}</span></div>
-            ${state.mode === 'timeAttack' ? `<div>Time Attack Max: <span style="color: #cbd5e1">${state.taHighScore}</span></div>` : ''}
-            <div>Max Streak: <span style="color: #cbd5e1">${state.maxStreak}</span></div>
+        <div class="header header-compact fade-in">
+            <div class="header-title-row">
+                <h1>Integral Practice</h1>
+                <p>Master your calculus skills</p>
+            </div>
+            <div class="header-stats-row">
+                <div class="score-board">
+                    <div>Score: <span class="stats-value">${state.score}</span></div>
+                    <div>Streak: <span class="stats-value">${state.streak}</span></div>
+                    ${state.timerActive ? `<div>Time: <span class="stats-value" id="timer-display" style="color: ${state.timeLeft <= 10 ? '#ef4444' : ''}">${Math.floor(state.timeLeft / 60)}:${(state.timeLeft % 60).toString().padStart(2, '0')}</span></div>` : ''}
+                </div>
+                <div class="stats-board">
+                    <div>High Score: <span>${state.highScore}</span></div>
+                    ${state.mode === 'timeAttack' ? `<div>Time Attack Best: <span>${state.taHighScore}</span></div>` : ''}
+                    <div>Max Streak: <span>${state.maxStreak}</span></div>
+                </div>
+            </div>
         </div>
 
         ${state.mode === 'career' ? `
         <div class="xp-bar-container">
             <div class="xp-bar-fill" style="width: ${xpPercent}%"></div>
-            <div class="xp-bar-text">Level ${state.level} - ${state.xp}/${xpNeeded} XP</div>
+            <div class="xp-bar-text">Level ${state.level} &mdash; ${state.xp}/${xpNeeded} XP</div>
         </div>
         ` : ''}
 
-        ${state.gameOver ? `
+        <div class="workspace-grid">
+        <aside class="glass-card controls-sidebar fade-in">
+            <div class="options-panel sidebar-options">
+                <div class="options-section">
+                    <h3>Game Mode</h3>
+                    <div class="radio-group">
+                        <label>
+                            <input type="radio" name="mode" value="practice" ${state.mode === 'practice' ? 'checked' : ''} onchange="setMode('practice')">
+                            Practice
+                        </label>
+                        <label>
+                            <input type="radio" name="mode" value="quiz" ${state.mode === 'quiz' ? 'checked' : ''} onchange="setMode('quiz')">
+                            Quiz (Multiple Choice)
+                        </label>
+                        <label>
+                            <input type="radio" name="mode" value="career" ${state.mode === 'career' ? 'checked' : ''} onchange="setMode('career')">
+                            Career (XP &amp; Levels)
+                        </label>
+                        <label>
+                            <input type="radio" name="mode" value="timeAttack" ${state.mode === 'timeAttack' ? 'checked' : ''} onchange="setMode('timeAttack')">
+                            Time Attack (60s)
+                        </label>
+                        <label>
+                            <input type="radio" name="mode" value="ruleIdentification" ${state.mode === 'ruleIdentification' ? 'checked' : ''} onchange="setMode('ruleIdentification')">
+                            Technique ID
+                        </label>
+                    </div>
+                </div>
+                <div class="options-section">
+                    <h3>Topics</h3>
+                    <div class="checkbox-group">
+                        ${Object.keys(state.rules).map(rule => {
+                            const reqLvl = RULE_REQS[rule] || 1;
+                            const careerLocked = state.mode === 'career' && state.level < reqLvl;
+                            const tidHidden = state.mode === 'ruleIdentification' && rule === 'definite';
+                            const isLocked = careerLocked || tidHidden;
+                            const tag = tidHidden ? '(N/A)' : (careerLocked ? `(Lvl ${reqLvl})` : '');
+                            return `
+                            <label class="${isLocked ? 'locked' : ''}">
+                                <input type="checkbox" id="rule-${rule}" ${state.rules[rule] && !isLocked ? 'checked' : ''} ${isLocked ? 'disabled' : ''} onchange="toggleRule('${rule}')">
+                                ${RULE_LABELS[rule]} ${tag ? `<span class="rule-tag">${tag}</span>` : ''}
+                            </label>`;
+                        }).join('')}
+                    </div>
+                </div>
+                <div class="options-section">
+                    <h3>Difficulty</h3>
+                    <div class="radio-group">
+                        ${['easy', 'medium', 'hard', 'very hard'].map(diff => {
+                            const reqLvl = diff === 'medium' ? 3 : (diff === 'hard' ? 5 : (diff === 'very hard' ? 8 : 1));
+                            const isLocked = state.mode === 'career' && state.level < reqLvl;
+                            return `
+                            <label class="${isLocked ? 'locked' : ''}">
+                                <input type="radio" name="difficulty" value="${diff}" ${state.difficulty === diff ? 'checked' : ''} ${isLocked ? 'disabled' : ''} onchange="setDifficulty('${diff}')">
+                                ${diff.charAt(0).toUpperCase() + diff.slice(1)} ${isLocked ? `<span class="rule-tag">(Lvl ${reqLvl})</span>` : ''}
+                            </label>`;
+                        }).join('')}
+                    </div>
+                </div>
+                ${state.mode === 'practice' ? `
+                <div class="options-section">
+                    <h3>Practice Timer</h3>
+                    <div class="timer-controls">
+                        <input type="number" id="timer-input" min="5" max="300" placeholder="5-300s" value="${state.practiceTimeLimit || ''}">
+                        <button class="btn btn-secondary btn-sm" onclick="startTimer()">Start</button>
+                        ${state.timerActive ? `<button class="btn btn-ghost-danger btn-sm" onclick="stopTimer()">Stop</button>` : ''}
+                    </div>
+                    ${state.timerError ? `<div id="timer-error" class="timer-error">${escapeHtml(state.timerError)}</div>` : '<div id="timer-error" class="timer-error"></div>'}
+                </div>
+                ` : ''}
+            </div>
+        </aside>
+
+        <section class="practice-column">
+        ${state.mode === 'timeAttack' && state.timeAttackReady ? `
+        <div class="glass-card fade-in ta-ready-card">
+            <h2>Time Attack &mdash; 60 Seconds</h2>
+            <p>Choose your topics and difficulty on the left, then click <strong>Start</strong> when ready. Correct answers add bonus time (<strong>+${TIME_ATTACK_BONUS[state.difficulty] || 45}s</strong> on ${state.difficulty.charAt(0).toUpperCase() + state.difficulty.slice(1)}); answers auto-advance and missed problems are saved for review at the end.</p>
+            <button class="btn btn-primary" id="btn-start-ta" onclick="startTimeAttack()">Start Time Attack</button>
+        </div>
+        ` : state.gameOver ? `
         <div class="glass-card fade-in" style="text-align: center;">
-            <h2 style="color: #ef4444; font-size: 2.5rem; margin-bottom: 1rem;">${state.timeUp ? "TIME'S UP!" : "GAME OVER"}</h2>
-            <p style="font-size: 1.2rem; margin-bottom: 0.5rem;">Final Score: <strong>${state.score}</strong></p>
-            <p style="font-size: 1.2rem; margin-bottom: 2rem;">Max Streak: <strong>${state.maxStreak}</strong></p>
-            <button class="btn" onclick="restartGame()">Play Again</button>
+            <h2 style="color: #ef4444; font-size: 2.2rem; margin-bottom: 0.75rem;">${state.timeUp ? "TIME'S UP!" : "GAME OVER"}</h2>
+            <div class="ta-summary-stats">
+                <div><span class="ta-stat-label">Final Score</span><strong>${state.score}</strong></div>
+                <div><span class="ta-stat-label">Round Best Streak</span><strong>${state.roundMaxStreak}</strong></div>
+                <div><span class="ta-stat-label">All-Time Best</span><strong>${state.mode === 'timeAttack' ? state.taHighScore : state.highScore}</strong></div>
+            </div>
+            <button class="btn btn-primary" onclick="restartGame()" style="margin-bottom: 1.5rem;">Play Again</button>
+            ${state.missedProblems.length > 0 ? `
+            <div class="ta-misses">
+                <h3>Review Missed Problems (${state.missedProblems.length})</h3>
+                ${state.missedProblems.map((mp, idx) => `
+                    <div class="ta-miss-item">
+                        <div class="ta-miss-q">${idx + 1}. ${katex.renderToString(mp.tex, { throwOnError: false })}</div>
+                        <div class="ta-miss-a">
+                            <span class="ta-miss-yours">Yours: <code>${escapeHtml(mp.userAnswer)}</code></span>
+                            <span class="ta-miss-correct">Answer: ${katex.renderToString(mp.correctTex, { throwOnError: false })}</span>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+            ` : `<p style="color: #86efac;">Perfect round &mdash; no missed problems!</p>`}
         </div>
         ` : `
         <div class="glass-card fade-in">
             <div class="practice-area">
+                ${state.problem && state.problem.prompt ? `<p class="problem-prompt">${escapeHtml(state.problem.prompt)}</p>` : ''}
                 <div class="problem-container" id="math-display">
                     <!-- KaTeX renders here -->
                 </div>
@@ -2009,7 +2514,7 @@ function render() {
                 </div>
                 ` : ''}
                 <div class="input-group" style="display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap;">
-                    ${Object.keys(RULE_LABELS).map(r => `
+                    ${TECHNIQUE_ID_KEYS.map(r => `
                     <button class="btn ${state.selectedRule === r ? 'selected' : ''}" onclick="selectRule('${r}')" style="background: ${state.selectedRule === r ? '#2563eb' : '#1e293b'}; border: 2px solid ${state.selectedRule === r ? '#3b82f6' : '#334155'};" ${state.waitingForNext ? 'disabled' : ''}>${RULE_LABELS[r]}</button>
                     `).join('')}
                 </div>
@@ -2052,7 +2557,7 @@ function render() {
                     ` : ''}
                     <input type="text"
                            id="answer-input"
-                           placeholder="${state.problem && state.problem.isDefinite ? 'Type exact value (e.g. 12, e - 1)' : 'Type antiderivative (e.g. 2*x^3 + ln|x| + C)'}"
+                           placeholder="${state.problem && state.problem.isDefinite ? 'e.g. 12 or e - 1' : 'e.g. 2x^3 + ln|x| + C'}"
                            autocomplete="off"
                            autocapitalize="off"
                            autocorrect="off"
@@ -2060,27 +2565,49 @@ function render() {
                            value="${escapeHtml(state.currentInput || '')}"
                            ${state.waitingForNext ? 'readonly tabindex="-1"' : ''}
                            class="${state.waitingForNext ? 'input-success' : (state.feedbackClass === 'incorrect' ? 'input-error' : '')}"
+                           oninput="updateLivePreview()"
                            onkeydown="if(event.key==='Enter') handleSubmit()" />
+                    <div id="live-preview" class="live-preview" aria-live="polite"></div>
+                    <details class="type-help">
+                        <summary>How to type answers</summary>
+                        <div class="type-help-grid">
+                            <span><code>x^3</code> &rarr; power</span>
+                            <span><code>sqrt(x)</code> &rarr; square root</span>
+                            <span><code>x^(1/3)</code> &rarr; cube root</span>
+                            <span><code>e^(2x)</code> &rarr; exponential</span>
+                            <span><code>ln|x|</code> &rarr; natural log</span>
+                            <span><code>(3/4)*x^2</code> &rarr; fraction</span>
+                            <span><code>pi</code>, <code>e</code> &rarr; constants</span>
+                            <span><code>+ C</code> &rarr; constant (reminded if omitted)</span>
+                        </div>
+                    </details>
                 </div>
                 `}
 
                 <div class="actions">
                     ${!state.waitingForNext ? `
-                    <button class="btn" id="submit-btn" onclick="handleSubmit()">Check Answer</button>
+                    <button class="btn btn-primary" id="submit-btn" onclick="handleSubmit()">Check Answer</button>
                     ${state.mode === 'practice' || state.mode === 'career' || state.mode === 'quiz' ? `
-                    <button class="btn" id="skip-btn" style="background: #64748b; margin-left: 0.5rem;" onclick="nextProblem()">Skip Problem</button>
-                    <button class="btn" id="hint-btn" style="background: #eab308; margin-left: 0.5rem;" onclick="showNextStep()">Hint</button>
-                    <button class="btn" id="solution-btn" style="background: #ef4444; margin-left: 0.5rem;" onclick="showAllSteps()">Show Solution</button>
+                    <button class="btn btn-secondary" id="skip-btn" onclick="skipProblem()">Skip</button>
+                    <button class="btn btn-ghost-warn" id="hint-btn" onclick="showNextHint()" ${state.problem && state.hintsRevealed >= (state.problem.hints ? state.problem.hints.length : 3) ? 'disabled' : ''}>Hint${state.problem && state.hintsRevealed > 0 ? ` (${state.hintsRevealed}/${state.problem.hints.length})` : ''}</button>
+                    <button class="btn btn-ghost-danger" id="solution-btn" onclick="showAllSteps()">Show Solution</button>
                     ` : `
-                    <button class="btn" id="skip-btn" style="background: #64748b; margin-left: 0.5rem;" onclick="nextProblem()">Skip Problem</button>
+                    <button class="btn btn-secondary" id="skip-btn" onclick="skipProblem()">Skip</button>
                     `}
-                    ` : ''}
-                    <button class="btn btn-next" id="next-btn" style="display: ${state.waitingForNext ? 'inline-flex' : 'none'}; margin-left: 0.5rem;" onclick="nextProblem()">
-                        Next Problem → <span class="key-hint">[Enter]</span>
+                    ` : `
+                    <button class="btn btn-primary btn-next" id="next-btn" onclick="nextProblem()">
+                        Next Problem &rarr; <span class="key-hint">[Enter]</span>
                     </button>
+                    `}
                 </div>
 
                 <div id="feedback-msg" class="feedback ${state.feedbackClass}" aria-live="polite" role="status">${state.feedbackText}</div>
+
+                <div id="hints-container" class="hints-container" style="display: ${state.hintsRevealed > 0 && state.problem && state.problem.hints ? 'block' : 'none'};">
+                    ${state.problem && state.problem.hints ? state.problem.hints.slice(0, state.hintsRevealed).map(h => `
+                        <div class="hint-item fade-in">${renderInlineMath(h)}</div>
+                    `).join('') : ''}
+                </div>
 
                 <div id="steps-container" class="steps-container" style="display: ${state.stepsRevealed > 0 ? 'block' : 'none'};">
                     <h3 style="margin-bottom: 1rem; color: #cbd5e1; text-align: left;">Step-by-Step Guidance:</h3>
@@ -2097,76 +2624,11 @@ function render() {
         </div>
         `}
 
-        <div class="glass-card fade-in">
-            <div class="options-panel">
-                <div class="options-section">
-                    <h3>Game Mode</h3>
-                    <div class="radio-group">
-                        <label>
-                            <input type="radio" name="mode" value="practice" ${state.mode === 'practice' ? 'checked' : ''} onchange="setMode('practice')">
-                            Practice (Free Play, Unlocked)
-                        </label>
-                        <label>
-                            <input type="radio" name="mode" value="quiz" ${state.mode === 'quiz' ? 'checked' : ''} onchange="setMode('quiz')">
-                            Quiz (Multiple Choice)
-                        </label>
-                        <label>
-                            <input type="radio" name="mode" value="career" ${state.mode === 'career' ? 'checked' : ''} onchange="setMode('career')">
-                            Career (Level Up to Unlock)
-                        </label>
-                        <label>
-                            <input type="radio" name="mode" value="timeAttack" ${state.mode === 'timeAttack' ? 'checked' : ''} onchange="setMode('timeAttack')">
-                            Time Attack (Race the Clock)
-                        </label>
-                        <label>
-                            <input type="radio" name="mode" value="ruleIdentification" ${state.mode === 'ruleIdentification' ? 'checked' : ''} onchange="setMode('ruleIdentification')">
-                            Technique Identification
-                        </label>
-                    </div>
-                </div>
-                <div class="options-section">
-                    <h3>Techniques</h3>
-                    <div class="checkbox-group">
-                        ${Object.keys(state.rules).map(rule => {
-                            const reqLvl = RULE_REQS[rule] || 1;
-                            const isLocked = state.mode === 'career' && state.level < reqLvl;
-                            return `
-                            <label class="${isLocked ? 'locked' : ''}">
-                                <input type="checkbox" id="rule-${rule}" ${state.rules[rule] && !isLocked ? 'checked' : ''} ${isLocked ? 'disabled' : ''} onchange="toggleRule('${rule}')">
-                                ${RULE_LABELS[rule]} ${isLocked ? `(Lvl ${reqLvl})` : ''}
-                            </label>`;
-                        }).join('')}
-                    </div>
-                </div>
-                ${state.mode === 'practice' ? `
-                <div class="options-section">
-                    <h3>Practice Timer</h3>
-                    <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem;">
-                        <input type="number" id="timer-input" min="5" max="300" placeholder="Secs" value="${state.practiceTimeLimit || ''}" style="width: 70px; padding: 0.5rem; border-radius: 4px; background: rgba(15, 23, 42, 0.8); color: white; border: 1px solid var(--border-color);">
-                        <button class="btn" onclick="startTimer()" style="padding: 0.5rem 1rem; font-size: 0.9rem;">Start</button>
-                        ${state.timerActive ? `<button class="btn" onclick="stopTimer()" style="padding: 0.5rem 1rem; font-size: 0.9rem; background: #ef4444;">Stop</button>` : ''}
-                    </div>
-                </div>
-                ` : ''}
-                <div class="options-section">
-                    <h3>Difficulty</h3>
-                    <div class="radio-group">
-                        ${['easy', 'medium', 'hard', 'very hard'].map(diff => {
-                            const reqLvl = diff === 'medium' ? 3 : (diff === 'hard' ? 5 : (diff === 'very hard' ? 8 : 1));
-                            const isLocked = state.mode === 'career' && state.level < reqLvl;
-                            return `
-                            <label class="${isLocked ? 'locked' : ''}">
-                                <input type="radio" name="difficulty" value="${diff}" ${state.difficulty === diff ? 'checked' : ''} ${isLocked ? 'disabled' : ''} onchange="setDifficulty('${diff}')">
-                                ${diff.charAt(0).toUpperCase() + diff.slice(1)} ${isLocked ? `(Lvl ${reqLvl})` : ''}
-                            </label>`;
-                        }).join('')}
-                    </div>
-                </div>
-            </div>
+        </section>
         </div>
     `;
 
-    if (state.problem && !state.gameOver) {
+    if (state.problem && !state.gameOver && !(state.mode === 'timeAttack' && state.timeAttackReady)) {
         const display = document.getElementById('math-display');
         if (display) katex.render(state.problem.tex, display, { throwOnError: false, displayMode: true });
         if (state.mode === 'quiz' && state.problem.quizData) {
@@ -2179,10 +2641,21 @@ function render() {
         }
     }
 
+    const shouldFocusEnd = Boolean(state.focusPending);
     state.focusPending = false;
-    if (!state.waitingForNext && !state.gameOver && state.mode !== 'ruleIdentification' && state.mode !== 'quiz') {
+    if (!state.waitingForNext && !state.gameOver && !(state.mode === 'timeAttack' && state.timeAttackReady) && state.mode !== 'ruleIdentification' && state.mode !== 'quiz') {
         const input = document.getElementById('answer-input');
-        if (input) input.focus();
+        if (input) {
+            input.focus();
+            try {
+                if (savedSelStart !== null && savedSelEnd !== null && !shouldFocusEnd) {
+                    input.setSelectionRange(savedSelStart, savedSelEnd);
+                } else {
+                    const len = input.value.length;
+                    input.setSelectionRange(len, len);
+                }
+            } catch (e) {}
+        }
     }
 }
 
@@ -2199,8 +2672,15 @@ window.stopTimer = function() {
 };
 window.startTimer = function() {
     const inp = document.getElementById('timer-input');
-    const secs = parseInt(inp ? inp.value : '', 10);
-    if (isNaN(secs) || secs < 5) return alert('Enter at least 5 seconds.');
+    const rawVal = inp ? inp.value.trim() : '';
+    const secs = parseInt(rawVal, 10);
+    if (!rawVal || isNaN(secs) || secs < 5 || secs > 300) {
+        state.timerError = 'Enter a whole number between 5 and 300 seconds.';
+        const errEl = document.getElementById('timer-error');
+        if (errEl) errEl.textContent = state.timerError;
+        return;
+    }
+    state.timerError = '';
     clearTimerInterval();
     state.practiceTimeLimit = secs;
     state.timeLeft = secs;
@@ -2224,6 +2704,8 @@ window.startTimer = function() {
 
 window.nextProblem = function() {
     state.waitingForNext = false;
+    state.solutionRevealed = false;
+    state.hintsRevealed = 0;
     state.focusPending = true;
     state.feedbackText = '';
     state.feedbackClass = '';
@@ -2235,21 +2717,33 @@ window.nextProblem = function() {
     render();
 };
 
+window.showNextHint = function() {
+    if (!state.problem || !state.problem.hints) return;
+    if (state.hintsRevealed >= state.problem.hints.length) return;
+    state.hintsRevealed++;
+    render();
+};
+
 window.showNextStep = function() {
     if (!state.problem || state.stepsRevealed >= state.problem.steps.length) return;
     state.stepsRevealed++;
+    if (state.stepsRevealed >= state.problem.steps.length) {
+        state.solutionRevealed = true;
+    }
     render();
 };
 
 window.showAllSteps = function() {
     if (!state.problem) return;
     state.stepsRevealed = state.problem.steps.length;
+    state.solutionRevealed = true;
     state.streak = 0;
     render();
 };
 
 window.toggleRule = function(rule) {
     if (state.mode === 'career' && state.level < (RULE_REQS[rule] || 1)) return;
+    if (state.mode === 'ruleIdentification' && rule === 'definite') return;
     state.rules[rule] = !state.rules[rule];
     if (!Object.values(state.rules).some(v => v)) {
         state.rules[rule] = true;
@@ -2257,6 +2751,7 @@ window.toggleRule = function(rule) {
         render();
         return;
     }
+    state.modeRules[state.mode] = { ...state.rules };
     if (state.problem && !state.rules[state.problem.rule]) nextProblem();
     else render();
 };
@@ -2278,14 +2773,35 @@ window.setDifficulty = function(diff) {
     nextProblem();
 };
 
+window.skipProblem = function() {
+    if (state.mode === 'timeAttack' && state.timerActive && state.problem && !state.gameOver) {
+        state.missedProblems.push({
+            tex: state.problem.tex,
+            userAnswer: '(skipped)',
+            correctTex: state.problem.correctTex
+        });
+        state.streak = 0;
+    }
+    nextProblem();
+};
+
 window.setMode = function(mode) {
+    // Save current mode's topic selections before switching
+    state.modeRules[state.mode] = { ...state.rules };
     state.mode = mode;
+    state.rules = { ...(state.modeRules[mode] || state.rules) };
     if (mode === 'career') {
         for (const r in RULE_REQS) {
             if (state.level < RULE_REQS[r]) state.rules[r] = false;
         }
         if (!Object.values(state.rules).some(v => v)) state.rules.basic = true;
     }
+    if (mode === 'ruleIdentification') {
+        state.rules.definite = false;
+    }
+    if (!Object.values(state.rules).some(v => v)) state.rules.basic = true;
+    state.modeRules[mode] = { ...state.rules };
+    state.timerError = '';
     clearTimerInterval();
     restartGame();
 };
@@ -2307,17 +2823,38 @@ function timeAttackTick() {
     }
 }
 
+window.startTimeAttack = function() {
+    state.score = 0;
+    state.streak = 0;
+    state.roundMaxStreak = 0;
+    state.missedProblems = [];
+    state.gameOver = false;
+    state.timeUp = false;
+    state.timeAttackReady = false;
+    clearTimerInterval();
+    state.timeLeft = 60;
+    state.timerActive = true;
+    timerIntervalId = setInterval(timeAttackTick, 1000);
+    nextProblem();
+};
+
 window.restartGame = function() {
     state.score = 0;
     state.streak = 0;
+    state.roundMaxStreak = 0;
+    state.missedProblems = [];
     state.gameOver = false;
     state.timeUp = false;
     clearTimerInterval();
     if (state.mode === 'timeAttack') {
+        state.timeAttackReady = true;
         state.timeLeft = 60;
-        state.timerActive = true;
-        timerIntervalId = setInterval(timeAttackTick, 1000);
+        state.feedbackText = '';
+        state.feedbackClass = '';
+        render();
+        return;
     }
+    state.timeAttackReady = false;
     nextProblem();
 };
 
@@ -2352,33 +2889,97 @@ window.handleSubmit = function() {
         if (res.error === 'parse_error') {
             state.feedbackText = 'Could not parse your expression. Check parentheses and syntax.';
             state.feedbackClass = 'incorrect';
-            render();
+            const fb = document.getElementById('feedback-msg');
+            if (fb) { fb.innerHTML = state.feedbackText; fb.className = 'feedback incorrect'; }
+            inputEl.classList.remove('input-success');
+            inputEl.classList.add('input-error');
             return;
         }
         isCorrect = res.isCorrect;
     }
 
     if (isCorrect) {
-        state.score++;
-        state.streak++;
-        let xpGain = state.difficulty === 'easy' ? 10 : (state.difficulty === 'medium' ? 20 : (state.difficulty === 'hard' ? 30 : 50));
-        state.xp += xpGain;
-        while (state.xp >= getXpForLevel(state.level)) {
-            state.xp -= getXpForLevel(state.level);
-            state.level++;
+        const isTypedIndef = !state.problem.isDefinite && state.mode !== 'quiz' && state.mode !== 'ruleIdentification';
+        const missingC = isTypedIndef && !/[+\-]\s*c\s*$/i.test(rawInput.trim());
+        const cNote = missingC ? '<div class="c-reminder">&#9888; Don\'t forget <strong>+ C</strong> for indefinite integrals!</div>' : '';
+        const techNote = state.mode === 'ruleIdentification'
+            ? `<div class="tech-explain">${TECHNIQUE_EXPLANATIONS[state.problem.rule] || ''}</div>`
+            : '';
+
+        if (state.solutionRevealed) {
+            state.feedbackText = `Correct! (No point or XP awarded after viewing the solution.)${cNote}${techNote}`;
+        } else {
+            state.score++;
+            state.streak++;
+            if (state.streak > state.roundMaxStreak) state.roundMaxStreak = state.streak;
+            let xpNote = '';
+            if (state.mode === 'career') {
+                const xpGain = state.difficulty === 'easy' ? 10 : (state.difficulty === 'medium' ? 20 : (state.difficulty === 'hard' ? 30 : 50));
+                state.xp += xpGain;
+                while (state.xp >= getXpForLevel(state.level)) {
+                    state.xp -= getXpForLevel(state.level);
+                    state.level++;
+                }
+                xpNote = ` (+${xpGain} XP)`;
+            }
+            saveStats();
+            state.feedbackText = `Correct!${xpNote}${cNote}${techNote}`;
         }
-        saveStats();
-        state.feedbackText = `Correct! (+${xpGain} XP)`;
+        // Time Attack: add difficulty-based time bonus and auto-advance immediately without showing full solution
+        if (state.mode === 'timeAttack') {
+            const bonus = state.solutionRevealed ? 0 : (TIME_ATTACK_BONUS[state.difficulty] || 45);
+            if (bonus > 0) state.timeLeft += bonus;
+            state.lastSubmitTime = Date.now();
+            nextProblem();
+            state.feedbackText = bonus > 0 ? `Correct! +${bonus}s` : 'Correct!';
+            state.feedbackClass = 'correct';
+            const fb = document.getElementById('feedback-msg');
+            if (fb) { fb.innerHTML = state.feedbackText; fb.className = 'feedback correct'; }
+            return;
+        }
         state.feedbackClass = 'correct';
         state.waitingForNext = true;
         state.stepsRevealed = state.problem.steps.length;
         state.lastSubmitTime = Date.now();
+        render();
     } else {
         state.streak = 0;
-        state.feedbackText = `<span class="wrong-answer-echo">"${escapeHtml(rawInput)}"</span> is incorrect. Try again!`;
+        if (state.mode === 'timeAttack') {
+            state.missedProblems.push({
+                tex: state.problem.tex,
+                userAnswer: rawInput,
+                correctTex: state.problem.correctTex
+            });
+            state.lastSubmitTime = Date.now();
+            nextProblem();
+            state.feedbackText = `Missed "${escapeHtml(rawInput)}" — saved for review.`;
+            state.feedbackClass = 'incorrect';
+            const fb = document.getElementById('feedback-msg');
+            if (fb) { fb.innerHTML = state.feedbackText; fb.className = 'feedback incorrect'; }
+            return;
+        }
+        let detailHtml = '';
+        if (state.mode === 'ruleIdentification') {
+            detailHtml = `<div class="wrong-detail">Tip: Look for a nested function paired with its derivative (U-Sub), or a product of two distinct families like polynomial &times; exponential/trig/log (IBP).</div>`;
+        } else if (state.mode !== 'quiz') {
+            detailHtml = buildWrongAnswerDetail(rawInput, state.problem);
+        }
+        state.feedbackText = `<span class="wrong-answer-echo">"${escapeHtml(rawInput)}"</span> is incorrect. Try again!${detailHtml}`;
         state.feedbackClass = 'incorrect';
+        const inputEl = document.getElementById('answer-input');
+        const fb = document.getElementById('feedback-msg');
+        if (inputEl && fb) {
+            fb.innerHTML = state.feedbackText;
+            fb.className = 'feedback incorrect';
+            inputEl.classList.remove('input-success');
+            inputEl.classList.add('input-error');
+            // Update streak readout without remounting input
+            const scoreBoardVals = document.querySelectorAll('.score-board .stats-value');
+            if (scoreBoardVals.length >= 2) scoreBoardVals[1].textContent = '0';
+        } else {
+            render();
+        }
     }
-    render();
 };
 
 function renderSamplePage() {
@@ -2453,11 +3054,11 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (state.mode === 'ruleIdentification' && !state.gameOver && !state.waitingForNext) {
-            if (e.key === '1') { window.selectRule('basic'); return; }
-            if (e.key === '2') { window.selectRule('usub'); return; }
-            if (e.key === '3') { window.selectRule('parts'); return; }
-            if (e.key === '4') { window.selectRule('definite'); return; }
-            if (e.key === '5') { window.selectRule('combined'); return; }
+            const idx = parseInt(e.key, 10) - 1;
+            if (idx >= 0 && idx < TECHNIQUE_ID_KEYS.length) {
+                window.selectRule(TECHNIQUE_ID_KEYS[idx]);
+                return;
+            }
         }
         if (state.mode === 'quiz' && !state.gameOver && !state.waitingForNext) {
             const k = e.key.toUpperCase();

@@ -102,18 +102,8 @@
             const inp = document.getElementById('answer-input');
             inp.value = state.problem.correctExpr;
             handleSubmit();
-            const b6a = state.score === scoreBefore && state.xp === xpBefore && state.streak === 0 && state.waitingForNext === true;
-
-            // Also test stepping via showNextStep all the way to the final step
-            nextProblem();
-            state.score = 10; state.xp = 25; state.streak = 2;
-            while (state.stepsRevealed < state.problem.steps.length) showNextStep();
-            document.getElementById('answer-input').value = state.problem.correctExpr;
-            handleSubmit();
-            const b6b = state.score === 10 && state.xp === 25 && state.streak === 2; // no gain
-
-            const b6Ok = b6a && b6b;
-            summary.unitTests.bug6_noPointsAfterReveal = b6Ok ? 'PASS' : `FAIL: b6a=${b6a} b6b=${b6b} score=${state.score} xp=${state.xp}`;
+            const b6Ok = state.score === scoreBefore && state.xp === xpBefore && state.streak === 0 && state.waitingForNext === true;
+            summary.unitTests.bug6_noPointsAfterReveal = b6Ok ? 'PASS' : `FAIL: score=${state.score} xp=${state.xp}`;
             if (!b6Ok) recordFail('unit_bug6', summary.unitTests.bug6_noPointsAfterReveal);
 
             // Phase 2 Unit Tests

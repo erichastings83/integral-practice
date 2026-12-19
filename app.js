@@ -23,30 +23,31 @@ function getStoredInt(key, defaultVal) {
 }
 
 function safeSetItem(key, val) {
-    try { localStorage.setItem(key, val); } catch (e) {}
+    try { localStorage.setItem(key, val); } catch (e) { }
 }
 
 const state = {
-    rules: { basic: true, usub: true, parts: false, definite: true, combined: false },
+    rules: { basic: true, usub: true, parts: true, definite: true, combined: false },
     modeRules: {
-        practice: { basic: true, usub: true, parts: false, definite: true, combined: false },
-        quiz: { basic: true, usub: true, parts: false, definite: true, combined: false },
+        practice: { basic: true, usub: true, parts: true, definite: true, combined: false },
+        quiz: { basic: true, usub: true, parts: true, definite: true, combined: false },
         career: { basic: true, usub: false, parts: false, definite: false, combined: false },
-        timeAttack: { basic: true, usub: true, parts: false, definite: true, combined: false },
-        ruleIdentification: { basic: true, usub: true, parts: false, definite: false, combined: false }
+        timeAttack: { basic: true, usub: true, parts: true, definite: true, combined: false },
+        ruleIdentification: { basic: true, usub: true, parts: true, definite: false, combined: false }
     },
     difficulty: 'easy',
     mode: 'practice',
-    lives: 3,
     gameOver: false,
     timeUp: false,
     timeAttackReady: false,
     roundMaxStreak: 0,
     missedProblems: [],
     timeLeft: 0,
+    deadline: 0,
     practiceTimeLimit: 0,
     timerActive: false,
     timerError: '',
+    ruleError: '',
     problem: null,
     score: 0,
     streak: 0,
@@ -81,7 +82,13 @@ const TIME_ATTACK_BONUS = {
     'hard': 60,
     'very hard': 75
 };
-const TECHNIQUE_ID_KEYS = ['basic', 'usub', 'parts', 'combined'];
+const TECHNIQUE_ID_KEYS = ['usub', 'parts', 'combined', 'basic'];
+const TECHNIQUE_ID_LABELS = {
+    usub: 'U-Sub',
+    parts: 'IBP',
+    combined: 'Both',
+    basic: 'Neither'
+};
 const TECHNIQUE_EXPLANATIONS = {
     basic: 'Basic Integrals: Each term can be integrated directly using elementary antiderivative rules (constant, power, exponential, trig, or 1/x) after simple algebra.',
     usub: 'U-Substitution: The integrand contains a composite (nested) function together with a factor proportional to the derivative of its inner function.',
@@ -260,166 +267,216 @@ const generators = {
             const exprParts = [];
             const antiExprParts = [];
             const termExplanations = [];
+            const usedKeys = new Set();
 
             const pool = diff === 'easy'
-                ? ['poly', 'poly', 'exp', 'trig', 'const']
+                ? ['poly', 'invx', 'exp', 'trig', 'const']
                 : (diff === 'medium'
                     ? ['poly', 'negpoly', 'fracpoly', 'negrad', 'invx', 'exp', 'trig', 'const', 'sympow']
                     : ['poly', 'negpoly', 'fracpoly', 'negrad', 'invx', 'exp', 'baseexp', 'trig', 'const', 'sympow', 'symcoeff']);
 
             for (let i = 0; i < numTerms; i++) {
-                let kind = pool[rnd(0, pool.length - 1)];
-                if (i === 0 && kind === 'const') kind = 'poly';
-                const cSym = numTerms > 1 ? `C_{${i + 1}}` : 'C';
+                let added = false;
+                for (let attempt = 0; attempt < 24 && !added; attempt++) {
+                    let kind = pool[rnd(0, pool.length - 1)];
+                    if (intTerms.length === 0 && kind === 'const') kind = 'poly';
+                    const cSuffix = numTerms > 1 ? '' : ' + C';
 
-                if (kind === 'poly') {
-                    const a = rnz(-6, 6);
-                    const n = diff === 'easy' ? rnd(1, 4) : rnd(1, 6);
-                    const F = frac(a, n + 1);
-                    intTerms.push(fmtTermTex(frac(a), powTex(v, n)));
-                    antiTerms.push(fmtTermTex(F, powTex(v, n + 1)));
-                    exprParts.push(`(${a}*${v}^${n})`);
-                    antiExprParts.push(`(${fracToExpr(F)}*${v}^${n + 1})`);
-                    termExplanations.push(`Power rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), powTex(v, n))])}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, powTex(v, n + 1))])} + ${cSym} $`);
-                } else if (kind === 'negpoly') {
-                    const a = rnz(-5, 5);
-                    const k = rnd(2, 5); // x^(-k), k != 1
-                    const newPow = -k + 1;
-                    const F = frac(a, newPow);
-                    const inTex = rnd(0, 1) === 0 ? `${v}^{-${k}}` : `\\frac{1}{${v}^{${k}}}`;
-                    const inFmt = fmtTermTex(frac(a), inTex);
-                    intTerms.push(inFmt);
-                    antiTerms.push(fmtTermTex(F, `${v}^{${newPow}}`));
-                    exprParts.push(`(${a}*${v}^(-${k}))`);
-                    antiExprParts.push(`(${fracToExpr(F)}*${v}^(${newPow}))`);
-                    const aPre = a === 1 ? '' : (a === -1 ? '-' : a);
-                    termExplanations.push(`Power rule: $ \\int ${joinSignedTerms([inFmt])}\\,d${v} = \\int ${aPre}${v}^{-${k}}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, `${v}^{${newPow}}`)])} + ${cSym} $`);
-                } else if (kind === 'fracpoly') {
-                    const a = rnz(-6, 6);
-                    const pairs = [[1, 2], [3, 2], [5, 2], [1, 3], [2, 3]];
-                    const [pNum, pDen] = pairs[rnd(0, pairs.length - 1)];
-                    const newNum = pNum + pDen;
-                    const F = fracMul(frac(a), frac(pDen, newNum));
-                    const inTex = (pDen === 2 && pNum === 1)
-                        ? `\\sqrt{${v}}`
-                        : (pDen === 2 ? `\\sqrt{${v}^{${pNum}}}` : `${v}^{\\frac{${pNum}}{${pDen}}}`);
-                    intTerms.push(fmtTermTex(frac(a), inTex));
-                    antiTerms.push(fmtTermTex(F, powTex(v, newNum, pDen)));
-                    exprParts.push(`(${a}*${v}^(${pNum}/${pDen}))`);
-                    antiExprParts.push(`(${fracToExpr(F)}*${v}^(${newNum}/${pDen}))`);
-                    const aPre = a === 1 ? '' : (a === -1 ? '-' : a);
-                    termExplanations.push(`Power rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), inTex)])}\\,d${v} = \\int ${aPre}${v}^{${pNum}/${pDen}}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, powTex(v, newNum, pDen))])} + ${cSym} $`);
-                } else if (kind === 'negrad') {
-                    // e.g. a / x^(7/10) (Q16) or a / sqrt(x)
-                    const a = rnz(-5, 5);
-                    const pairs = [[1, 2], [1, 3], [3, 4], [7, 10], [2, 5]];
-                    const [pNum, pDen] = pairs[rnd(0, pairs.length - 1)];
-                    const newNum = pDen - pNum; // > 0 since pNum < pDen
-                    const F = fracMul(frac(a), frac(pDen, newNum));
-                    const denTex = (pNum === 1 && pDen === 2) ? `\\sqrt{${v}}` : `${v}^{${pNum}/${pDen}}`;
-                    intTerms.push(fmtTermTex(frac(a), `\\frac{1}{${denTex}}`));
-                    antiTerms.push(fmtTermTex(F, powTex(v, newNum, pDen)));
-                    exprParts.push(`(${a}*${v}^(-${pNum}/${pDen}))`);
-                    antiExprParts.push(`(${fracToExpr(F)}*${v}^(${newNum}/${pDen}))`);
-                    const aPre = a === 1 ? '' : (a === -1 ? '-' : a);
-                    termExplanations.push(`Power rule: $ \\int \\frac{${a}}{${denTex}}\\,d${v} = \\int ${aPre}${v}^{-${pNum}/${pDen}}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, powTex(v, newNum, pDen))])} + ${cSym} $`);
-                } else if (kind === 'sympow') {
-                    // e.g. x^pi (Q39) or e/x
-                    if (rnd(0, 1) === 0) {
-                        intTerms.push(fmtTermTex(frac(1), `${v}^{\\pi}`));
-                        antiTerms.push(fmtTermTex(frac(1), `\\frac{${v}^{\\pi + 1}}{\\pi + 1}`));
-                        exprParts.push(`(${v}^pi)`);
-                        antiExprParts.push(`(${v}^(pi + 1)/(pi + 1))`);
-                        termExplanations.push(`Power rule ($ \\pi $ is constant): $ \\int ${v}^{\\pi}\\,d${v} = \\frac{${v}^{\\pi + 1}}{\\pi + 1} + ${cSym} $`);
+                    if (kind === 'poly') {
+                        const a = rnz(-6, 6);
+                        const n = diff === 'easy' ? rnd(1, 4) : rnd(1, 6);
+                        const key = `poly_${n}`;
+                        if (usedKeys.has(key)) continue;
+                        usedKeys.add(key);
+                        const F = frac(a, n + 1);
+                        intTerms.push(fmtTermTex(frac(a), powTex(v, n)));
+                        antiTerms.push(fmtTermTex(F, powTex(v, n + 1)));
+                        exprParts.push(`(${a}*${v}^${n})`);
+                        antiExprParts.push(`(${fracToExpr(F)}*${v}^${n + 1})`);
+                        termExplanations.push(`Power rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), powTex(v, n))])}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, powTex(v, n + 1))])}${cSuffix} $`);
+                        added = true;
+                    } else if (kind === 'negpoly') {
+                        const a = rnz(-5, 5);
+                        const k = rnd(2, 5); // x^(-k), k != 1
+                        const key = `negpoly_${k}`;
+                        if (usedKeys.has(key)) continue;
+                        usedKeys.add(key);
+                        const newPow = -k + 1;
+                        const F = frac(a, newPow);
+                        const inTex = rnd(0, 1) === 0 ? `${v}^{-${k}}` : `\\frac{1}{${v}^{${k}}}`;
+                        const inFmt = fmtTermTex(frac(a), inTex);
+                        intTerms.push(inFmt);
+                        antiTerms.push(fmtTermTex(F, `${v}^{${newPow}}`));
+                        exprParts.push(`(${a}*${v}^(-${k}))`);
+                        antiExprParts.push(`(${fracToExpr(F)}*${v}^(${newPow}))`);
+                        const aPre = a === 1 ? '' : (a === -1 ? '-' : a);
+                        termExplanations.push(`Power rule: $ \\int ${joinSignedTerms([inFmt])}\\,d${v} = \\int ${aPre}${v}^{-${k}}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, `${v}^{${newPow}}`)])}${cSuffix} $`);
+                        added = true;
+                    } else if (kind === 'fracpoly') {
+                        const a = rnz(-6, 6);
+                        const pairs = [[1, 2], [3, 2], [5, 2], [1, 3], [2, 3]];
+                        const [pNum, pDen] = pairs[rnd(0, pairs.length - 1)];
+                        const key = `fracpoly_${pNum}_${pDen}`;
+                        if (usedKeys.has(key)) continue;
+                        usedKeys.add(key);
+                        const newNum = pNum + pDen;
+                        const F = fracMul(frac(a), frac(pDen, newNum));
+                        const inTex = (pDen === 2 && pNum === 1)
+                            ? `\\sqrt{${v}}`
+                            : (pDen === 2 ? `\\sqrt{${v}^{${pNum}}}` : `${v}^{\\frac{${pNum}}{${pDen}}}`);
+                        intTerms.push(fmtTermTex(frac(a), inTex));
+                        antiTerms.push(fmtTermTex(F, powTex(v, newNum, pDen)));
+                        exprParts.push(`(${a}*${v}^(${pNum}/${pDen}))`);
+                        antiExprParts.push(`(${fracToExpr(F)}*${v}^(${newNum}/${pDen}))`);
+                        const aPre = a === 1 ? '' : (a === -1 ? '-' : a);
+                        termExplanations.push(`Power rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), inTex)])}\\,d${v} = \\int ${aPre}${v}^{${pNum}/${pDen}}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, powTex(v, newNum, pDen))])}${cSuffix} $`);
+                        added = true;
+                    } else if (kind === 'negrad') {
+                        // e.g. a / x^(7/10) (Q16) or a / sqrt(x)
+                        const a = rnz(-5, 5);
+                        const pairs = [[1, 2], [1, 3], [3, 4], [7, 10], [2, 5]];
+                        const [pNum, pDen] = pairs[rnd(0, pairs.length - 1)];
+                        const key = `negrad_${pNum}_${pDen}`;
+                        if (usedKeys.has(key)) continue;
+                        usedKeys.add(key);
+                        const newNum = pDen - pNum; // > 0 since pNum < pDen
+                        const F = fracMul(frac(a), frac(pDen, newNum));
+                        const denTex = (pNum === 1 && pDen === 2) ? `\\sqrt{${v}}` : `${v}^{${pNum}/${pDen}}`;
+                        intTerms.push(fmtTermTex(frac(a), `\\frac{1}{${denTex}}`));
+                        antiTerms.push(fmtTermTex(F, powTex(v, newNum, pDen)));
+                        exprParts.push(`(${a}*${v}^(-${pNum}/${pDen}))`);
+                        antiExprParts.push(`(${fracToExpr(F)}*${v}^(${newNum}/${pDen}))`);
+                        const aPre = a === 1 ? '' : (a === -1 ? '-' : a);
+                        termExplanations.push(`Power rule: $ \\int \\frac{${a}}{${denTex}}\\,d${v} = \\int ${aPre}${v}^{-${pNum}/${pDen}}\\,d${v} = ${joinSignedTerms([fmtTermTex(F, powTex(v, newNum, pDen))])}${cSuffix} $`);
+                        added = true;
+                    } else if (kind === 'sympow') {
+                        // e.g. x^pi (Q39) or e/x
+                        if (rnd(0, 1) === 0) {
+                            if (usedKeys.has('sympow_pi')) continue;
+                            usedKeys.add('sympow_pi');
+                            intTerms.push(fmtTermTex(frac(1), `${v}^{\\pi}`));
+                            antiTerms.push(fmtTermTex(frac(1), `\\frac{${v}^{\\pi + 1}}{\\pi + 1}`));
+                            exprParts.push(`(${v}^pi)`);
+                            antiExprParts.push(`(${v}^(pi + 1)/(pi + 1))`);
+                            termExplanations.push(`Power rule ($ \\pi $ is constant): $ \\int ${v}^{\\pi}\\,d${v} = \\frac{${v}^{\\pi + 1}}{\\pi + 1}${cSuffix} $`);
+                            added = true;
+                        } else {
+                            if (usedKeys.has('invx')) continue;
+                            usedKeys.add('invx');
+                            const isNeg = rnd(0, 1) === 1;
+                            intTerms.push(fmtTermTex(frac(isNeg ? -1 : 1), `\\frac{e}{${v}}`));
+                            antiTerms.push(fmtTermTex(frac(isNeg ? -1 : 1), `e\\ln|${v}|`));
+                            exprParts.push(`(${isNeg ? '-' : ''}e/${v})`);
+                            antiExprParts.push(`(${isNeg ? '-' : ''}e*log(abs(${v})))`);
+                            termExplanations.push(`Log rule ($ e $ is constant): $ \\int \\frac{${isNeg ? '-' : ''}e}{${v}}\\,d${v} = ${isNeg ? '-' : ''}e\\ln|${v}|${cSuffix} $`);
+                            added = true;
+                        }
+                    } else if (kind === 'symcoeff') {
+                        // e.g. e^3 * x^4 or sqrt(pi) * e^x (Q44)
+                        if (rnd(0, 1) === 0) {
+                            const p = rnd(2, 4), n = rnd(2, 4);
+                            const key = `poly_${n}`;
+                            if (usedKeys.has(key)) continue;
+                            usedKeys.add(key);
+                            intTerms.push(fmtTermTex(frac(1), `e^{${p}}${v}^{${n}}`));
+                            antiTerms.push(fmtTermTex(frac(1), `\\frac{e^{${p}}}{${n + 1}}${v}^{${n + 1}}`));
+                            exprParts.push(`(e^${p}*${v}^${n})`);
+                            antiExprParts.push(`(e^${p}/${n + 1}*${v}^${n + 1})`);
+                            termExplanations.push(`Power rule ($ e^{${p}} $ is constant): $ \\int e^{${p}}${v}^{${n}}\\,d${v} = \\frac{e^{${p}}}{${n + 1}}${v}^{${n + 1}}${cSuffix} $`);
+                            added = true;
+                        } else {
+                            if (usedKeys.has('exp')) continue;
+                            usedKeys.add('exp');
+                            intTerms.push(fmtTermTex(frac(1), `\\sqrt{\\pi}e^{${v}}`));
+                            antiTerms.push(fmtTermTex(frac(1), `\\sqrt{\\pi}e^{${v}}`));
+                            exprParts.push(`(sqrt(pi)*e^${v})`);
+                            antiExprParts.push(`(sqrt(pi)*e^${v})`);
+                            termExplanations.push(`Exponential rule ($ \\sqrt{\\pi} $ is constant): $ \\int \\sqrt{\\pi}e^{${v}}\\,d${v} = \\sqrt{\\pi}e^{${v}}${cSuffix} $`);
+                            added = true;
+                        }
+                    } else if (kind === 'invx') {
+                        if (usedKeys.has('invx')) continue;
+                        usedKeys.add('invx');
+                        const a = rnz(-6, 6);
+                        intTerms.push(fmtTermTex(frac(a), `\\frac{1}{${v}}`));
+                        antiTerms.push(fmtTermTex(frac(a), `\\ln|${v}|`));
+                        exprParts.push(`(${a}/${v})`);
+                        antiExprParts.push(`(${a}*log(abs(${v})))`);
+                        termExplanations.push(`Log rule: $ \\int \\frac{${a}}{${v}}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\ln|${v}|`)])}${cSuffix} $`);
+                        added = true;
+                    } else if (kind === 'exp') {
+                        if (usedKeys.has('exp')) continue;
+                        usedKeys.add('exp');
+                        const a = rnz(-5, 5);
+                        intTerms.push(fmtTermTex(frac(a), `e^{${v}}`));
+                        antiTerms.push(fmtTermTex(frac(a), `e^{${v}}`));
+                        exprParts.push(`(${a}*e^${v})`);
+                        antiExprParts.push(`(${a}*e^${v})`);
+                        termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `e^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `e^{${v}}`)])}${cSuffix} $`);
+                        added = true;
+                    } else if (kind === 'baseexp') {
+                        const a = rnz(-4, 4);
+                        const b = rnd(2, 5);
+                        const key = `baseexp_${b}`;
+                        if (usedKeys.has(key)) continue;
+                        usedKeys.add(key);
+                        intTerms.push(fmtTermTex(frac(a), `${b}^{${v}}`));
+                        antiTerms.push(fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`));
+                        exprParts.push(`(${a}*${b}^${v})`);
+                        antiExprParts.push(`(${a}*${b}^${v}/log(${b}))`);
+                        termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `${b}^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`)])}${cSuffix} $`);
+                        added = true;
+                    } else if (kind === 'trig') {
+                        const a = rnz(-5, 5);
+                        const isSin = rnd(0, 1) === 1;
+                        const key = isSin ? 'trig_sin' : 'trig_cos';
+                        if (usedKeys.has(key)) continue;
+                        usedKeys.add(key);
+                        const inFn = isSin ? `\\sin(${v})` : `\\cos(${v})`;
+                        const outFn = isSin ? `\\cos(${v})` : `\\sin(${v})`;
+                        const outCoeff = isSin ? -a : a;
+                        intTerms.push(fmtTermTex(frac(a), inFn));
+                        antiTerms.push(fmtTermTex(frac(outCoeff), outFn));
+                        exprParts.push(`(${a}*${isSin ? 'sin' : 'cos'}(${v}))`);
+                        antiExprParts.push(`(${outCoeff}*${isSin ? 'cos' : 'sin'}(${v}))`);
+                        termExplanations.push(`Trig rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), inFn)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(outCoeff), outFn)])}${cSuffix} $`);
+                        added = true;
                     } else {
-                        const isNeg = rnd(0, 1) === 1;
-                        intTerms.push(fmtTermTex(frac(isNeg ? -1 : 1), `\\frac{e}{${v}}`));
-                        antiTerms.push(fmtTermTex(frac(isNeg ? -1 : 1), `e\\ln|${v}|`));
-                        exprParts.push(`(${isNeg ? '-' : ''}e/${v})`);
-                        antiExprParts.push(`(${isNeg ? '-' : ''}e*log(abs(${v})))`);
-                        termExplanations.push(`Log rule ($ e $ is constant): $ \\int \\frac{${isNeg ? '-' : ''}e}{${v}}\\,d${v} = ${isNeg ? '-' : ''}e\\ln|${v}| + ${cSym} $`);
-                    }
-                } else if (kind === 'symcoeff') {
-                    // e.g. e^3 * x^4 or sqrt(pi) * e^x (Q44)
-                    if (rnd(0, 1) === 0) {
-                        const p = rnd(2, 4), n = rnd(2, 4);
-                        intTerms.push(fmtTermTex(frac(1), `e^{${p}}${v}^{${n}}`));
-                        antiTerms.push(fmtTermTex(frac(1), `\\frac{e^{${p}}}{${n + 1}}${v}^{${n + 1}}`));
-                        exprParts.push(`(e^${p}*${v}^${n})`);
-                        antiExprParts.push(`(e^${p}/${n + 1}*${v}^${n + 1})`);
-                        termExplanations.push(`Power rule ($ e^{${p}} $ is constant): $ \\int e^{${p}}${v}^{${n}}\\,d${v} = \\frac{e^{${p}}}{${n + 1}}${v}^{${n + 1}} + ${cSym} $`);
-                    } else {
-                        intTerms.push(fmtTermTex(frac(1), `\\sqrt{\\pi}e^{${v}}`));
-                        antiTerms.push(fmtTermTex(frac(1), `\\sqrt{\\pi}e^{${v}}`));
-                        exprParts.push(`(sqrt(pi)*e^${v})`);
-                        antiExprParts.push(`(sqrt(pi)*e^${v})`);
-                        termExplanations.push(`Exponential rule ($ \\sqrt{\\pi} $ is constant): $ \\int \\sqrt{\\pi}e^{${v}}\\,d${v} = \\sqrt{\\pi}e^{${v}} + ${cSym} $`);
-                    }
-                } else if (kind === 'invx') {
-                    const a = rnz(-6, 6);
-                    intTerms.push(fmtTermTex(frac(a), `\\frac{1}{${v}}`));
-                    antiTerms.push(fmtTermTex(frac(a), `\\ln|${v}|`));
-                    exprParts.push(`(${a}/${v})`);
-                    antiExprParts.push(`(${a}*log(abs(${v})))`);
-                    termExplanations.push(`Log rule: $ \\int \\frac{${a}}{${v}}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\ln|${v}|`)])} + ${cSym} $`);
-                } else if (kind === 'exp') {
-                    const a = rnz(-5, 5);
-                    intTerms.push(fmtTermTex(frac(a), `e^{${v}}`));
-                    antiTerms.push(fmtTermTex(frac(a), `e^{${v}}`));
-                    exprParts.push(`(${a}*e^${v})`);
-                    antiExprParts.push(`(${a}*e^${v})`);
-                    termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `e^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `e^{${v}}`)])} + ${cSym} $`);
-                } else if (kind === 'baseexp') {
-                    const a = rnz(-4, 4);
-                    const b = rnd(2, 5);
-                    intTerms.push(fmtTermTex(frac(a), `${b}^{${v}}`));
-                    antiTerms.push(fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`));
-                    exprParts.push(`(${a}*${b}^${v})`);
-                    antiExprParts.push(`(${a}*${b}^${v}/log(${b}))`);
-                    termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `${b}^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`)])} + ${cSym} $`);
-                } else if (kind === 'trig') {
-                    const a = rnz(-5, 5);
-                    const isSin = rnd(0, 1) === 1;
-                    const inFn = isSin ? `\\sin(${v})` : `\\cos(${v})`;
-                    const outFn = isSin ? `\\cos(${v})` : `\\sin(${v})`;
-                    const outCoeff = isSin ? -a : a;
-                    intTerms.push(fmtTermTex(frac(a), inFn));
-                    antiTerms.push(fmtTermTex(frac(outCoeff), outFn));
-                    exprParts.push(`(${a}*${isSin ? 'sin' : 'cos'}(${v}))`);
-                    antiExprParts.push(`(${outCoeff}*${isSin ? 'cos' : 'sin'}(${v}))`);
-                    termExplanations.push(`Trig rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), inFn)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(outCoeff), outFn)])} + ${cSym} $`);
-                } else {
-                    // Constant (integer or named constant like pi, cos(3), ln(2))
-                    if (rnd(0, 1) === 0) {
-                        const c = rnz(-9, 9);
-                        intTerms.push(fmtTermTex(frac(c), ''));
-                        antiTerms.push(fmtTermTex(frac(c), v));
-                        exprParts.push(`(${c})`);
-                        antiExprParts.push(`(${c}*${v})`);
-                        termExplanations.push(`Constant rule: $ \\int ${c}\\,d${v} = ${c}${v} + ${cSym} $`);
-                    } else {
-                        const c = getNamedConstant();
-                        intTerms.push(fmtTermTex(frac(1), c.tex));
-                        antiTerms.push(fmtTermTex(frac(1), `${c.tex}\\,${v}`));
-                        exprParts.push(`(${c.expr})`);
-                        antiExprParts.push(`(${c.expr}*${v})`);
-                        termExplanations.push(`Constant rule ($ ${c.tex} $ is constant): $ \\int ${c.tex}\\,d${v} = ${c.tex}\\,${v} + ${cSym} $`);
+                        if (usedKeys.has('const')) continue;
+                        usedKeys.add('const');
+                        // Constant (integer or named constant like pi, cos(3), ln(2))
+                        if (rnd(0, 1) === 0) {
+                            const c = rnz(-9, 9);
+                            intTerms.push(fmtTermTex(frac(c), ''));
+                            antiTerms.push(fmtTermTex(frac(c), v));
+                            exprParts.push(`(${c})`);
+                            antiExprParts.push(`(${c}*${v})`);
+                            termExplanations.push(`Constant rule: $ \\int ${c}\\,d${v} = ${c}${v}${cSuffix} $`);
+                        } else {
+                            const c = getNamedConstant();
+                            intTerms.push(fmtTermTex(frac(1), c.tex));
+                            antiTerms.push(fmtTermTex(frac(1), `${c.tex}\\,${v}`));
+                            exprParts.push(`(${c.expr})`);
+                            antiExprParts.push(`(${c.expr}*${v})`);
+                            termExplanations.push(`Constant rule ($ ${c.tex} $ is constant): $ \\int ${c.tex}\\,d${v} = ${c.tex}\\,${v}${cSuffix} $`);
+                        }
+                        added = true;
                     }
                 }
             }
 
+            const actualTerms = intTerms.length;
             const expr = exprParts.join(' + ');
             const tex = joinSignedTerms(intTerms);
             const antiExpr = antiExprParts.join(' + ');
             const antiTex = joinSignedTerms(antiTerms) + ' + C';
-            const cSumTex = Array.from({ length: numTerms }, (_, idx) => `C_{${idx + 1}}`).join(' + ');
             const steps = [
-                ...(numTerms > 1 ? [`Integrate term by term:`] : []),
+                ...(actualTerms > 1 ? [`Integrate term by term:`] : []),
                 ...termExplanations,
-                ...(numTerms > 1 ? [`Combine the terms and merge the constants of integration ($ ${cSumTex} = C $) into a single $ + C $.`] : []),
+                ...(actualTerms > 1 ? [`Combine the integrated terms and add a single constant of integration ($ + C $).`] : []),
                 `Final Answer: $ ${antiTex} $`
             ];
-            return { expr, tex, antiExpr, antiTex, steps, isDefinite: false };
+            return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, shape: `sum(${[...usedKeys].map(k => k.split('_')[0]).sort().join('+')})` };
         }
     },
 
@@ -444,8 +501,8 @@ const generators = {
                 : (diff === 'medium'
                     ? ['poly_pow', 'poly_exp', 'poly_log', 'linear_rad', 'linear_negpow', 'poly_rad_den', 'exp_pow', 'exp_log', 'log_shift_den']
                     : (diff === 'hard'
-                        ? ['trig_pow', 'log_pow', 'rad_trig', 'trig_shift_den', 'log_trig', 'sum_two_usub', 'backsub_rad']
-                        : ['double_usub_exp_trig', 'backsub_rad', 'trig_shift_den', 'rad_trig', 'log_trig', 'sum_two_usub']));
+                        ? ['trig_pow', 'log_pow', 'rad_trig', 'trig_shift_den', 'log_trig']
+                        : ['double_usub_exp_trig', 'backsub_rad', 'sum_two_usub']));
             const pat = patterns[rnd(0, patterns.length - 1)];
 
             if (pat === 'linear_pow') {
@@ -966,9 +1023,82 @@ const generators = {
                 : (diff === 'medium'
                     ? ['x_exp', 'x_trig', 'xk_lnx', 'ln_over_xk', 'x_over_ekx']
                     : (diff === 'hard'
-                        ? ['x_trig_frac', 'x2_over_ekx', 'ln_over_xk', 'x2_exp', 'x2_trig']
+                        ? ['x2_exp', 'x2_trig', 'x2_over_ekx', 'sum_times_ln', 'ln_over_fracpow']
                         : ['x2_exp', 'x2_trig', 'x2_over_ekx', 'x_trig_frac']));
             const pat = patterns[rnd(0, patterns.length - 1)];
+
+            if (pat === 'sum_times_ln') {
+                // e.g. int (x^5 - sqrt(x)) ln(5x) dx
+                const a = rnz(-4, 4), b = rnz(-4, 4), n = rnd(2, 5), k = rnd(2, 6);
+                const argTex = `${k}${v}`;
+                const argExpr = `(${k}*${v})`;
+                const C1 = frac(a, n + 1);
+                const C2 = frac(2 * b, 3);
+                const D1 = frac(-a, (n + 1) * (n + 1));
+                const D2 = frac(-4 * b, 9);
+                const sumTex = joinSignedTerms([fmtTermTex(frac(a), powTex(v, n)), fmtTermTex(frac(b), `\\sqrt{${v}}`)]);
+                const expr = `((${a}*${v}^${n} + ${b}*sqrt(${v}))*log(${argExpr}))`;
+                const tex = `\\left(${sumTex}\\right)\\ln(${argTex})`;
+                const antiExpr = `(${fracToExpr(C1)}*${v}^${n + 1}*log(${argExpr}) + ${fracToExpr(C2)}*${v}^(3/2)*log(${argExpr}) + ${fracToExpr(D1)}*${v}^${n + 1} + ${fracToExpr(D2)}*${v}^(3/2))`;
+                const antiTex = joinSignedTerms([
+                    fmtTermTex(C1, `${powTex(v, n + 1)}\\ln(${argTex})`),
+                    fmtTermTex(C2, `${powTex(v, 3, 2)}\\ln(${argTex})`),
+                    fmtTermTex(D1, powTex(v, n + 1)),
+                    fmtTermTex(D2, powTex(v, 3, 2))
+                ]) + ' + C';
+                const uTex = `\\ln(${argTex})`;
+                const duTex = `\\frac{${k}}{${argTex}}\\,d${v} = \\frac{1}{${v}}\\,d${v}`;
+                const dvTex = `\\left(${sumTex}\\right)\\,d${v}`;
+                const vTex = joinSignedTerms([fmtTermTex(C1, powTex(v, n + 1)), fmtTermTex(C2, powTex(v, 3, 2))]);
+                const vduTex = joinSignedTerms([fmtTermTex(C1, powTex(v, n)), fmtTermTex(C2, `\\sqrt{${v}}`)]);
+                const steps = [
+                    `Rewrite $ \\sqrt{${v}} = ${v}^{1/2} $ and use Integration by Parts ($ \\int u\\,dv = uv - \\int v\\,du $):${ibpTable(uTex, duTex, dvTex, vTex)}`,
+                    `Substitute into $ uv - \\int v\\,du $: $ \\left(${vTex}\\right)\\ln(${argTex}) - \\int \\left(${vduTex}\\right)\\,d${v} $`,
+                    `Integrate each remaining power term and combine.`,
+                    `Final Answer: $ ${antiTex} $`
+                ];
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, shape: 'sum_times_ln' };
+            }
+
+            if (pat === 'ln_over_fracpow') {
+                // e.g. int ln(2x) / (3 x^5 sqrt(x)) dx
+                const a = [-2, -1, 1, 2][rnd(0, 3)];
+                const d = rnd(1, 4);
+                const k = rnd(2, 5);
+                const n = rnd(2, 5);
+                const m = 2 * n - 1; // new exponent is -m/2
+                const numExp = 2 * n + 1;
+                const argTex = `${k}${v}`;
+                const argExpr = `(${k}*${v})`;
+                const inF = frac(a, d);
+                const C1 = frac(-2 * a, d * m);
+                const C2 = frac(-4 * a, d * m * m);
+                const expr = `((${a}*log(${argExpr}))/(${d}*${v}^${n}*sqrt(${v})))`;
+                const aPre = a === 1 ? '' : (a === -1 ? '-' : `${a}`);
+                const dPre = d === 1 ? '' : `${d}`;
+                const tex = `\\frac{${aPre}\\ln(${argTex})}{${dPre}${v}^{${n}}\\sqrt{${v}}}`;
+                const antiExpr = `(${fracToExpr(C1)}*${v}^(-${m}/2)*log(${argExpr}) + ${fracToExpr(C2)}*${v}^(-${m}/2))`;
+                const antiTex = joinSignedTerms([
+                    fmtTermTex(C1, `${v}^{-${m}/2}\\ln(${argTex})`),
+                    fmtTermTex(C2, `${v}^{-${m}/2}`)
+                ]) + ' + C';
+                const uTex = `\\ln(${argTex})`;
+                const duTex = `\\frac{1}{${v}}\\,d${v}`;
+                const dvTex = `${joinSignedTerms([fmtTermTex(inF, `${v}^{-${numExp}/2}`)])}\\,d${v}`;
+                const vTex = joinSignedTerms([fmtTermTex(C1, `${v}^{-${m}/2}`)]);
+                const uvTex = joinSignedTerms([fmtTermTex(C1, `${v}^{-${m}/2}\\ln(${argTex})`)]);
+                const remSign = C1.n >= 0 ? '-' : '+';
+                const c1Abs = frac(Math.abs(C1.n), C1.d);
+                const remDone = joinSignedTerms([fmtTermTex(C2, `${v}^{-${m}/2}`)]);
+                const steps = [
+                    `Combine the denominator powers: $ ${v}^{${n}}\\sqrt{${v}} = ${v}^{${numExp}/2} $, so rewrite as $ \\int ${joinSignedTerms([fmtTermTex(inF, `${v}^{-${numExp}/2}\\ln(${argTex})`)])}\\,d${v} $.`,
+                    `Use Integration by Parts ($ \\int u\\,dv = uv - \\int v\\,du $):${ibpTable(uTex, duTex, dvTex, vTex)}`,
+                    `Substitute: $ ${uvTex} ${remSign} \\int ${joinSignedTerms([fmtTermTex(c1Abs, `${v}^{-${numExp}/2}`)])}\\,d${v} $`,
+                    `Integrate the remaining power term: $ ${remSign} \\int ${joinSignedTerms([fmtTermTex(c1Abs, `${v}^{-${numExp}/2}`)])}\\,d${v} = ${remDone} + C $`,
+                    `Final Answer: $ ${antiTex} $`
+                ];
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, shape: 'ln_over_fracpow' };
+            }
 
             if (pat === 'ln_over_xk') {
                 // e.g. int (-4 ln(x)) / x^3 dx (Q15)
@@ -1067,8 +1197,8 @@ const generators = {
             }
 
             if (pat === 'x2_over_ekx') {
-                // e.g. int x^2 / e^x dx (Q49)
-                const k = diff === 'hard' ? 1 : rnd(1, 2);
+                // e.g. int x^2 / e^x dx (Q49) on hard; int x^2 / e^(kx) dx (k >= 2) on very hard
+                const k = diff === 'hard' ? 1 : rnd(2, 3);
                 const kTex = k === 1 ? v : `${k}${v}`;
                 const C1 = frac(-1, k), C2 = frac(-2, k * k), C3 = frac(-2, k * k * k);
                 const expr = `(${v}^2/e^(${k}*${v}))`;
@@ -1224,7 +1354,7 @@ const generators = {
             }
 
             if (pat === 'x2_exp') {
-                const a = rnz(-3, 3), k = diff === 'hard' ? 1 : rnd(1, 3);
+                const a = rnz(-3, 3), k = diff === 'hard' ? 1 : rnd(2, 3);
                 const kTex = k === 1 ? v : `${k}${v}`;
                 const kExpr = k === 1 ? v : `(${k}*${v})`;
                 const C1 = frac(a, k), C2 = frac(-2 * a, k * k), C3 = frac(2 * a, k * k * k);
@@ -1260,7 +1390,7 @@ const generators = {
             }
 
             // x2_trig: a x^2 sin(kx) or cos(kx)
-            const a = rnz(-3, 3), k = rnd(1, 2);
+            const a = rnz(-3, 3), k = diff === 'hard' ? 1 : rnd(2, 3);
             const isSin = rnd(0, 1) === 1;
             const kTex = k === 1 ? v : `${k}${v}`;
             const kExpr = k === 1 ? v : `(${k}*${v})`;
@@ -1531,16 +1661,19 @@ const generators = {
         generate: (v, diff) => {
             // Combined Techniques: IBP + U-Substitution (nested or side-by-side sums like Q37, Q38, Q45)
             let patterns;
+            let isChallenge = false;
             if (diff === 'easy') {
-                patterns = ['sum_ibp_usub_exp', 'sum_ibp_ln_usub', 'ln_linear'];
+                patterns = ['sum_ibp_usub_exp', 'sum_ibp_ln_usub'];
             } else if (diff === 'medium') {
-                patterns = ['sum_ibp_usub_ln', 'sum_ibp_usub_exp2', 'sum_ibp_usub_exp', 'x3_ex2', 'x3_trigx2'];
+                patterns = ['sum_ibp_usub_ln', 'sum_ibp_usub_exp2', 'ln_linear'];
             } else if (diff === 'hard') {
-                patterns = ['e_sqrtx', 'trig_sqrtx', 'x_ln_x2b', 'x_trig_linear', 'sum_ibp_usub_ln', 'sum_ibp_usub_exp2'];
+                patterns = ['sum_ibp_usub_ln', 'sum_ibp_usub_exp2', 'x_trig_linear'];
             } else {
-                patterns = ['x5_trigx2', 'x5_ex2', 'x2_exp_linear', 'e_sqrtx'];
+                patterns = ['x3_ex2', 'x3_trigx2', 'e_sqrtx', 'trig_sqrtx', 'x_ln_x2b', 'x5_ex2', 'x5_trigx2', 'x2_exp_linear'];
+                isChallenge = true;
             }
             const pat = patterns[rnd(0, patterns.length - 1)];
+            const challengeTag = isChallenge ? 'Challenge: beyond the usual exam' : '';
 
             if (pat === 'sum_ibp_usub_exp') {
                 // e.g. int -3x e^x + e^(-3x) - 3 dx (Q45)
@@ -1658,7 +1791,7 @@ const generators = {
                     `Substitute back $ w = ${v}^{2} $`,
                     `Final Answer: $ ${antiTex} $`
                 ];
-                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
             }
 
             if (pat === 'x3_trigx2') {
@@ -1684,7 +1817,7 @@ const generators = {
                     `Substitute back $ w = ${v}^{2} $`,
                     `Final Answer: $ ${antiTex} $`
                 ];
-                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
             }
 
             if (pat === 'ln_linear') {
@@ -1725,7 +1858,7 @@ const generators = {
                     `Substitute back $ w = \\sqrt{${v}} $`,
                     `Final Answer: $ ${antiTex} $`
                 ];
-                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
             }
 
             if (pat === 'trig_sqrtx') {
@@ -1748,7 +1881,7 @@ const generators = {
                     `Apply Integration by Parts and substitute back $ w = \\sqrt{${v}} $.`,
                     `Final Answer: $ ${antiTex} $`
                 ];
-                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
             }
 
             if (pat === 'x5_ex2') {
@@ -1768,7 +1901,7 @@ const generators = {
                     `Substitute back $ w = ${v}^{2} $`,
                     `Final Answer: $ ${antiTex} $`
                 ];
-                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
             }
 
             if (pat === 'x_ln_x2b') {
@@ -1789,7 +1922,7 @@ const generators = {
                     `Substitute back $ w = ${wTex} $`,
                     `Final Answer: $ ${antiTex} $`
                 ];
-                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
             }
 
             if (pat === 'x_trig_linear') {
@@ -1838,7 +1971,7 @@ const generators = {
                     `Apply Integration by Parts twice and substitute back $ w = ${v}^{2} $.`,
                     `Final Answer: $ ${antiTex} $`
                 ];
-                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
             }
 
             // x2_exp_linear: a x^2 e^(kx + b) (2-step IBP + linear U-Sub)
@@ -1860,7 +1993,7 @@ const generators = {
                 `Apply Integration by Parts twice with $ u = ${a === 1 ? '' : a}${v}^{2} $ and $ dv = e^{${wTex}}\\,d${v} $ (using U-Substitution $ w = ${wTex} $ for each $ dv $ step).`,
                 `Final Answer: $ ${antiTex} $`
             ];
-            return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
+            return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
         }
     }
 };
@@ -1939,7 +2072,7 @@ function isExprValid(expr, varName, isDefinite) {
             try {
                 const v = code.evaluate({ [varName]: pt });
                 if (typeof v === 'number' && !isNaN(v) && isFinite(v)) ok++;
-            } catch (e) {}
+            } catch (e) { }
         }
         return ok >= 3;
     } catch (e) {
@@ -1965,7 +2098,7 @@ function areExpressionsEquivalent(exprA, exprB, varName, isDefinite) {
                 const b = codeB.evaluate({ [varName]: pt });
                 if (typeof a !== 'number' || typeof b !== 'number' || !isFinite(a) || !isFinite(b)) continue;
                 diffs.push({ d: a - b, scale: Math.max(1, abs(a), abs(b)) });
-            } catch (e) {}
+            } catch (e) { }
         }
         if (diffs.length < 3) return true; // conservatively reject if not enough overlap points
         const base = diffs[0].d;
@@ -1979,36 +2112,47 @@ function areExpressionsEquivalent(exprA, exprB, varName, isDefinite) {
     }
 }
 
-function createDistractorFromError(tex, variant = 0) {
-    if (!tex) return null;
-    const { core, hasC } = splitConstC(tex);
-    if (!core) return null;
-    let dist = core;
-    if (variant === 0) {
-        if (dist.includes(' + ')) dist = dist.replace(' + ', ' - ');
-        else if (dist.includes(' - ')) dist = dist.replace(' - ', ' + ');
-        else dist = dist.startsWith('-') ? dist.substring(1).trim() : '-' + dist;
-    } else if (variant === 1) {
-        if (dist.includes('\\sin') && !dist.includes('\\cos')) dist = dist.replace(/\\sin/g, '\\cos');
-        else if (dist.includes('\\cos') && !dist.includes('\\sin')) dist = dist.replace(/\\cos/g, '\\sin');
-        else if (/\^\{?([2-9])\}?/.test(dist)) dist = dist.replace(/\^\{?([2-9])\}?/, (m, p) => `^{${parseInt(p, 10) + 1}}`);
-        else dist = dist.startsWith('-') ? dist.substring(1).trim() : '-' + dist;
-    } else {
-        // Flip leading sign or double when single term
-        if (dist.startsWith('-')) dist = dist.substring(1).trim();
-        else dist = '-' + dist;
-    }
-    if (dist === core) return null;
-    return hasC ? `${dist} + C` : dist;
+const cleanTex = s => !s ? s : String(s)
+    .replace(/- -/g, '+ ').replace(/\+ -/g, '- ')
+    .replace(/(^|[\s(\[{=])(-?)1(\\(?:ln|sin|cos|tan|frac|sqrt))/g, '$1$2$3')
+    .replace(/(\\[a-z]+|\))\^\{1\}(?![\d}])/g, '$1');
+
+function getFunctionFamily(tex) {
+    if (!tex) return 'poly';
+    const hasExp = /e\^|\d\^/.test(tex);
+    const hasLog = /\\ln|\\log/.test(tex);
+    const hasTrig = /\\sin|\\cos|\\tan|\\sec|\\csc|\\cot/.test(tex);
+    return `${hasExp ? 'E' : ''}${hasLog ? 'L' : ''}${hasTrig ? 'T' : ''}` || 'poly';
 }
 
-function generateDistractors(rule, varName, difficulty, correctTex, correctExpr, isDefinite, count = 4) {
+function splitTopLevelTerms(core) {
+    const terms = [];
+    let depth = 0, cur = '';
+    for (let i = 0; i < core.length; i++) {
+        const ch = core[i];
+        if (ch === '{' || ch === '(' || ch === '[') depth++;
+        else if (ch === '}' || ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+        if (depth === 0 && i > 0 && (ch === '+' || ch === '-') && core[i - 1] === ' ' && core[i + 1] === ' ') {
+            terms.push(cur.trim());
+            cur = ch === '-' ? '-' : '';
+            i++; // skip trailing space
+        } else {
+            cur += ch;
+        }
+    }
+    if (cur.trim()) terms.push(cur.trim());
+    return terms;
+}
+
+function generateDistractors(rule, varName, difficulty, correctTex, correctExpr, isDefinite, count = 4, integrandExpr = null, integrandTex = null) {
+    correctTex = cleanTex(simplifyLatexFractions(correctTex));
     const accepted = [{ tex: correctTex, expr: correctExpr }];
     const { core, hasC } = splitConstC(correctTex);
+    const targetFamily = getFunctionFamily(correctTex);
 
     function tryAdd(candTex, candExpr) {
         if (!candTex) return false;
-        candTex = simplifyLatexFractions(candTex);
+        candTex = cleanTex(simplifyLatexFractions(candTex));
         if (candTex === correctTex) return false;
         if (accepted.some(a => a.tex === candTex)) return false;
         const resolvedExpr = candExpr || latexToMathExpr(candTex);
@@ -2021,36 +2165,111 @@ function generateDistractors(rule, varName, difficulty, correctTex, correctExpr,
         return true;
     }
 
-    // 1. Plausible sign/trig/exponent mutations (only on core, preserving + C)
-    for (let v = 0; v < 3 && accepted.length - 1 < count; v++) {
-        const dTex = createDistractorFromError(correctTex, v);
-        if (dTex) tryAdd(dTex, null);
+    const wrapC = c => hasC ? `${c} + C` : c;
+    const terms = splitTopLevelTerms(core);
+
+    // 1. Named student-mistake distractors
+    // 1a. IBP / multi-term: flip sign of second term, or drop second term
+    if (terms.length >= 2) {
+        const flippedSecond = terms.map((t, idx) => {
+            if (idx !== 1) return t;
+            return t.startsWith('-') ? t.slice(1).trim() : '-' + t;
+        });
+        const rebuiltFlip = flippedSecond.map((t, idx) => idx === 0 ? t : (t.startsWith('-') ? ` - ${t.slice(1).trim()}` : ` + ${t}`)).join('');
+        tryAdd(wrapC(rebuiltFlip), null);
+
+        if (rule === 'parts' || rule === 'combined') {
+            // Dropped second term (e.g. uv without - int v du)
+            tryAdd(wrapC(terms[0]), null);
+        }
     }
 
-    // 2. Sibling problems from the same generator (already have exact antiExpr)
-    let retries = 45;
+    // 1b. Sign error: negate entire expression (e.g. F(a) - F(b) for definite, or leading sign flip)
+    const negatedCore = core.startsWith('-') ? core.slice(1).trim() : '-' + core;
+    tryAdd(wrapC(negatedCore), `(-1*(${correctExpr}))`);
+
+    // 1c. Forgot chain-rule factor (missing 1/k): detect inner linear coefficient k in (kx...) or ^{kx}
+    const innerCoeffMatch = core.match(/(?:\(|e\^\{)(-?[2-9])(?:\\,)?[a-z]/);
+    if (innerCoeffMatch) {
+        const k = Math.abs(parseInt(innerCoeffMatch[1], 10));
+        if (k >= 2) {
+            // Drop leading denominator \frac{1}{k} or multiply whole core by k
+            if (core.includes(`\\frac{1}{${k}}`)) {
+                tryAdd(wrapC(core.replace(`\\frac{1}{${k}}`, '')), null);
+            } else if (/^-?\\frac\{(\d+)\}\{(\d+)\}/.test(core)) {
+                tryAdd(wrapC(core.replace(/^(-?)\\frac\{(\d+)\}\{(\d+)\}/, (m, sgn, p, q) => {
+                    const num = parseInt(p, 10) * k, den = parseInt(q, 10);
+                    const f = frac(sgn === '-' ? -num : num, den);
+                    return fracToTex(f);
+                })), null);
+            } else {
+                tryAdd(wrapC(`${k}\\left(${core}\\right)`), `(${k}*(${correctExpr}))`);
+            }
+        }
+    }
+
+    // 1d. Forgot to divide by n+1 (drop leading fraction denominator)
+    if (/^-?\\frac\{(\d+)\}\{(\d+)\}/.test(core)) {
+        const droppedDen = core.replace(/^(-?)\\frac\{(\d+)\}\{(\d+)\}/, (_, sgn, p) => (p === '1' ? sgn : `${sgn}${p}`));
+        tryAdd(wrapC(droppedDen), null);
+    }
+
+    // 1e. Forgot to add 1 to exponent (n -> n-1) or added 2 (n -> n+1)
+    if (/\^\{([2-9])\}/.test(core)) {
+        tryAdd(wrapC(core.replace(/\^\{([2-9])\}/, (_, p) => {
+            const np = parseInt(p, 10) - 1;
+            return np === 1 ? '' : `^{${np}}`;
+        })), null);
+        tryAdd(wrapC(core.replace(/\^\{([2-9])\}/, (_, p) => `^{${parseInt(p, 10) + 1}}`)), null);
+    }
+
+    // 1f. Trig swap (sin <-> cos)
+    if (core.includes('\\sin') && !core.includes('\\cos')) {
+        tryAdd(wrapC(core.replace(/\\sin/g, '\\cos')), null);
+    } else if (core.includes('\\cos') && !core.includes('\\sin')) {
+        tryAdd(wrapC(core.replace(/\\cos/g, '\\sin')), null);
+    }
+
+    // 1g. For ln problems, classic mistake of answering 1/x (differentiating ln instead of integrating)
+    if (!isDefinite && (integrandTex || '').includes('\\ln')) {
+        tryAdd(wrapC(`\\frac{1}{${varName}}`), `(1/${varName})`);
+    }
+
+    // 1h. Differentiated the integrand instead of integrating (indefinite only)
+    if (!isDefinite && integrandExpr && typeof math !== 'undefined') {
+        try {
+            const safeIn = integrandExpr.replace(/log\s*\(\s*abs\s*\(([^()]+)\)\s*\)/g, 'log($1)');
+            const dNode = math.simplify(math.derivative(safeIn, varName));
+            const dExpr = dNode.toString();
+            const dTex = cleanTex(dNode.toTex({ parenthesis: 'auto' }));
+            if (dTex && dTex.length < 90 && !dTex.includes('undefined')) {
+                tryAdd(wrapC(dTex), dExpr);
+            }
+        } catch (e) { }
+    }
+
+    // 2. Last-resort sibling problems ONLY when they share the same function family
+    let retries = 35;
     while (accepted.length - 1 < count && retries-- > 0) {
         try {
             const sib = generators[rule].generate(varName, difficulty);
             if (Boolean(sib.isDefinite) !== Boolean(isDefinite)) continue;
-            const sibTex = getCorrectTex(sib.steps, sib.antiTex);
+            const sibTex = cleanTex(getCorrectTex(sib.steps, sib.antiTex));
+            if (getFunctionFamily(sibTex) !== targetFamily) continue;
             tryAdd(sibTex, sib.antiExpr);
-        } catch (e) {}
+        } catch (e) { }
     }
 
     // 3. Guaranteed distinct scaled/shifted fallbacks with exact math expressions
     const scales = [
-        { tex: (c) => `-\\left(${c}\\right)`, expr: (e) => `(-1*(${e}))` },
         { tex: (c) => `2\\left(${c}\\right)`, expr: (e) => `(2*(${e}))` },
         { tex: (c) => `\\frac{1}{2}\\left(${c}\\right)`, expr: (e) => `(0.5*(${e}))` },
-        { tex: (c) => `3\\left(${c}\\right)`, expr: (e) => `(3*(${e}))` },
         { tex: (c) => `-2\\left(${c}\\right)`, expr: (e) => `(-2*(${e}))` },
-        { tex: (c) => `4\\left(${c}\\right)`, expr: (e) => `(4*(${e}))` }
+        { tex: (c) => `3\\left(${c}\\right)`, expr: (e) => `(3*(${e}))` }
     ];
     for (const sc of scales) {
         if (accepted.length - 1 >= count) break;
-        const fbTex = hasC ? `${sc.tex(core)} + C` : sc.tex(core);
-        tryAdd(fbTex, sc.expr(correctExpr));
+        tryAdd(wrapC(sc.tex(core)), sc.expr(correctExpr));
     }
     let bump = 1;
     while (accepted.length - 1 < count && bump < 20) {
@@ -2061,7 +2280,6 @@ function generateDistractors(rule, varName, difficulty, correctTex, correctExpr,
         }
         bump++;
     }
-    // Absolute last-resort guarantee of 4 distinct distractors even if domain is tiny
     let safeIdx = 1;
     while (accepted.length - 1 < count) {
         const fbTex = isDefinite ? `${safeIdx * 7}` : `${safeIdx}${varName}^{2} + C`;
@@ -2075,10 +2293,10 @@ function generateDistractors(rule, varName, difficulty, correctTex, correctExpr,
     return accepted.slice(1, count + 1);
 }
 
-function generateQuizOptions(rule, varName, difficulty, correctTex, correctExpr, isDefinite) {
-    correctTex = simplifyLatexFractions(correctTex);
+function generateQuizOptions(rule, varName, difficulty, correctTex, correctExpr, isDefinite, integrandExpr = null, integrandTex = null) {
+    correctTex = cleanTex(simplifyLatexFractions(correctTex));
     const isNoneCorrect = (rnd(0, 3) === 0);
-    const distractors = generateDistractors(rule, varName, difficulty, correctTex, correctExpr, isDefinite, 4);
+    const distractors = generateDistractors(rule, varName, difficulty, correctTex, correctExpr, isDefinite, 4, integrandExpr, integrandTex);
     let options = [];
     let correctOptionId = 'E';
 
@@ -2113,8 +2331,26 @@ function renderInlineMath(str) {
     return str.replace(/\$([^\$]+)\$/g, (_, m) => katex.renderToString(m.trim(), { throwOnError: false }));
 }
 
-function buildTieredHints(rule, steps, isDefinite) {
+function stripForLeakCheck(str) {
+    if (!str) return '';
+    return String(str)
+        .replace(/<[^>]+>/g, '')
+        .replace(/\\left|\\right|\\,|\\;|\\!/g, '')
+        .replace(/\$/g, '')
+        .replace(/\+\s*C\b/g, '')
+        .replace(/\s+/g, '');
+}
+
+function buildTieredHints(rule, steps, isDefinite, correctTex = '') {
     const safeSteps = (steps || []).slice(0, Math.max(0, (steps || []).length - 1));
+    const answerCore = stripForLeakCheck(splitConstC(correctTex || '').core);
+    const leaksAnswer = (hintStr) => {
+        if (!hintStr) return false;
+        if (/final answer/i.test(hintStr)) return true;
+        if (answerCore.length < 2) return false;
+        return stripForLeakCheck(hintStr).includes(answerCore);
+    };
+
     // Tier 1: Technique
     const techNames = {
         basic: 'Try **Basic Antiderivative Rules** — integrate term by term after any algebraic rewrite.',
@@ -2124,6 +2360,14 @@ function buildTieredHints(rule, steps, isDefinite) {
         combined: 'Try **Combined Techniques** — this uses both **U-Substitution** and **Integration by Parts** (either split into separate terms or substitute first).'
     };
     const h1 = `<strong>Hint 1 (Technique):</strong> ${(techNames[rule] || techNames.basic).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')}`;
+
+    const fallbackH2 = {
+        basic: '<strong>Hint 2 (Rule &amp; form):</strong> Integrate term by term: use the power rule ($ \\int u^{n}\\,du = \\frac{u^{n+1}}{n+1} $ for $ n \\neq -1 $), the natural-log rule for $ u^{-1} $, the exponential rule, and basic trig antiderivatives.',
+        usub: '<strong>Hint 2 (Rule &amp; form):</strong> Pick the inner expression as $ u $, find $ du $, rewrite the entire integral in terms of $ u $ and $ du $, integrate, and substitute back.',
+        parts: '<strong>Hint 2 (Rule &amp; form):</strong> Use $ \\int u\\,dv = uv - \\int v\\,du $. Pick $ u $ via LIATE (Logs, Inverse trig, Algebraic, Trig, Exponential) and let $ dv $ be the remaining factor.',
+        definite: '<strong>Hint 2 (Rule &amp; form):</strong> First find an antiderivative $ F(x) $, then evaluate $ F(\\text{upper}) - F(\\text{lower}) $.',
+        combined: '<strong>Hint 2 (Rule &amp; form):</strong> Split sums into separate integrals (or substitute the inner expression first), then apply U-Substitution and Integration by Parts to the matching pieces.'
+    };
 
     // Tier 2: Choice of u (or u and dv)
     let h2 = '';
@@ -2139,7 +2383,7 @@ function buildTieredHints(rule, steps, isDefinite) {
         const dvM = tableStep.match(/dv =<\/span> \$ ([^$]+) \$/);
         h2 = (uM && dvM)
             ? `<strong>Hint 2 (Choose u and dv):</strong> Let $ u = ${uM[1]} $ and $ dv = ${dvM[1]} $. Differentiate $ u $ and integrate $ dv $.`
-            : `<strong>Hint 2 (Choose u and dv):</strong> Pick the function that simplifies under differentiation as $ u $, and the rest as $ dv $.`;
+            : fallbackH2.parts;
     } else if (rule === 'combined') {
         const s0 = safeSteps[0] || '';
         h2 = `<strong>Hint 2 (First step):</strong> ${s0}`;
@@ -2158,30 +2402,39 @@ function buildTieredHints(rule, steps, isDefinite) {
             h2 = `<strong>Hint 2 (Antiderivative):</strong> ${s0}`;
         }
     } else {
-        const sFirst = safeSteps.find(s => s.includes('$')) || safeSteps[0] || 'Apply the power rule to each term.';
-        h2 = `<strong>Hint 2 (First term):</strong> ${sFirst}`;
+        const sFirst = safeSteps.find(s => s.includes('$')) || safeSteps[0] || '';
+        h2 = sFirst ? `<strong>Hint 2 (First term):</strong> ${sFirst}` : fallbackH2.basic;
+    }
+    if (!h2 || leaksAnswer(h2)) {
+        h2 = fallbackH2[rule] || fallbackH2.basic;
     }
 
     // Tier 3: Setup (before final evaluation)
     let h3 = '';
     if (rule === 'usub') {
-        const setup = safeSteps[1] || safeSteps[0] || '';
-        h3 = `<strong>Hint 3 (Setup):</strong> ${setup}`;
+        const setup = safeSteps[1] || '';
+        h3 = setup ? `<strong>Hint 3 (Setup):</strong> ${setup}` : '';
     } else if (rule === 'parts') {
-        const setup = safeSteps[2] || safeSteps[1] || safeSteps[0] || '';
-        h3 = `<strong>Hint 3 (Setup):</strong> ${setup}`;
+        const setup = safeSteps[2] || safeSteps[1] || '';
+        h3 = setup ? `<strong>Hint 3 (Setup):</strong> ${setup}` : '';
     } else if (rule === 'definite') {
-        const setup = safeSteps[1] || safeSteps[0] || '';
-        h3 = `<strong>Hint 3 (Setup):</strong> ${setup}`;
+        const setup = safeSteps[1] || '';
+        h3 = setup ? `<strong>Hint 3 (Setup):</strong> ${setup}` : '';
     } else if (rule === 'combined') {
-        const setup = safeSteps[1] || safeSteps[0] || '';
-        h3 = `<strong>Hint 3 (Setup):</strong> ${setup}`;
+        const setup = safeSteps[1] || '';
+        h3 = setup ? `<strong>Hint 3 (Setup):</strong> ${setup}` : '';
     } else {
-        const setup = safeSteps.length >= 2 ? safeSteps[Math.min(2, safeSteps.length - 1)] : (safeSteps[0] || '');
-        h3 = `<strong>Hint 3 (Next step):</strong> ${setup}`;
+        const setup = safeSteps.length >= 2 ? safeSteps[Math.min(2, safeSteps.length - 1)] : '';
+        h3 = setup ? `<strong>Hint 3 (Next step):</strong> ${setup}` : '';
     }
 
-    return [h1, h2, h3];
+    const h2Body = stripForLeakCheck(h2.replace(/^<strong>[^<]*<\/strong>/, ''));
+    const h3Body = stripForLeakCheck(h3.replace(/^<strong>[^<]*<\/strong>/, ''));
+    const hints = [h1, h2];
+    if (h3 && h3Body && h3Body !== h2Body && !leaksAnswer(h3)) {
+        hints.push(h3);
+    }
+    return hints;
 }
 
 function buildWrongAnswerDetail(rawInput, prob) {
@@ -2206,6 +2459,41 @@ function buildWrongAnswerDetail(rawInput, prob) {
     }
 }
 
+function buildTechniqueWrongDetail(prob) {
+    if (!prob) return '';
+    const s0 = (prob.steps && prob.steps[0]) || '';
+    const allSteps = (prob.steps || []).join(' ');
+    let msg = '';
+    if (prob.rule === 'usub') {
+        const uM = s0.match(/Let \$ (u = [^$]+) \$, so \$ (du = [^$]+) \$/);
+        if (uM) {
+            msg = `Look at this integral: the inside, $ ${uM[1].replace(/^u\s*=\s*/, '')} $, has a derivative ($ ${uM[2]} $) that matches a factor outside (up to a constant) — so <strong>U-Sub</strong> works.`;
+        } else {
+            msg = `Look for a composite inner expression in this integral whose derivative appears as a factor (up to a constant) — so <strong>U-Sub</strong> works.`;
+        }
+    } else if (prob.rule === 'parts') {
+        const uM = allSteps.match(/u =<\/span> \$ ([^$]+) \$/);
+        const dvM = allSteps.match(/dv =<\/span> \$ ([^$]+) \$/);
+        if (uM && dvM) {
+            msg = `This integral is a product of two distinct families where setting $ u = ${uM[1]} $ and $ dv = ${dvM[1]} $ simplifies it under $ \\int u\\,dv = uv - \\int v\\,du $ — so <strong>IBP</strong> fits.`;
+        } else {
+            msg = `This integral is a product of two distinct function families (or a logarithm) that U-Sub does not cancel — so <strong>IBP</strong> fits.`;
+        }
+    } else if (prob.rule === 'combined') {
+        if (/split into/i.test(s0)) {
+            msg = `This integral splits into separate terms where one term needs <strong>IBP</strong> and another needs <strong>U-Sub</strong> — so <strong>Both</strong> techniques are required.`;
+        } else {
+            const wM = s0.match(/\$ (w = [^$]+) \$/);
+            msg = wM
+                ? `Start with <strong>U-Sub</strong> ($ ${wM[1]} $) to simplify the inner function, and the resulting integral still needs <strong>IBP</strong> — so <strong>Both</strong> are required.`
+                : `This integral requires <strong>Both</strong> U-Substitution and Integration by Parts together.`;
+        }
+    } else {
+        msg = `Each term in this integral can be integrated directly term-by-term with basic antiderivative rules (power, $ 1/${prob.varName} $, $ e^{${prob.varName}} $, or $ \\sin/\\cos $) — so <strong>Neither</strong> U-Sub nor IBP is needed.`;
+    }
+    return `<div class="wrong-detail">${renderInlineMath(msg)}</div>`;
+}
+
 function generateProblem(retries = 5) {
     if (retries <= 0) return null;
     let activeRules = Object.keys(state.rules).filter(r => state.rules[r]);
@@ -2227,49 +2515,105 @@ function generateProblem(retries = 5) {
         return generateProblem(retries - 1);
     }
 
+    gen.tex = cleanTex(gen.tex);
+    gen.antiTex = cleanTex(gen.antiTex);
+    gen.steps = (gen.steps || []).map(st => cleanTex(st));
+
     const promptText = state.mode === 'ruleIdentification'
         ? 'Which integration technique fits this integral?'
         : '';
-    const cleanIntegrandTex = simplifyLatexFractions(gen.tex);
+    const cleanIntegrandTex = cleanTex(simplifyLatexFractions(gen.tex));
     const displayTex = gen.isDefinite
         ? cleanIntegrandTex
         : `\\int \\left(${cleanIntegrandTex}\\right)\\,d${v}`;
 
-    const correctTex = simplifyLatexFractions(getCorrectTex(gen.steps, gen.antiTex));
-    const cleanSteps = (gen.steps || []).map(st => simplifyLatexFractions(st));
+    const correctTex = cleanTex(simplifyLatexFractions(getCorrectTex(gen.steps, gen.antiTex)));
+    const cleanSteps = gen.steps.map(st => cleanTex(simplifyLatexFractions(st)));
     const prob = {
         expr: gen.expr,
         integrandTex: cleanIntegrandTex,
         prompt: promptText,
         tex: displayTex,
         steps: cleanSteps,
-        hints: buildTieredHints(rule, cleanSteps, !!gen.isDefinite),
+        hints: buildTieredHints(rule, cleanSteps, !!gen.isDefinite, correctTex),
         correctExpr: gen.antiExpr,
         correctTex,
         varName: v,
         rule,
         rules: gen.rules || [rule],
-        isDefinite: !!gen.isDefinite
+        isDefinite: !!gen.isDefinite,
+        challengeTag: gen.challengeTag || ''
     };
-    prob.quizData = generateQuizOptions(rule, v, state.difficulty, correctTex, gen.antiExpr, !!gen.isDefinite);
+    prob.quizData = generateQuizOptions(rule, v, state.difficulty, correctTex, gen.antiExpr, !!gen.isDefinite, gen.expr, cleanIntegrandTex);
     return prob;
 }
 
 // Answer Normalization & Equivalence Checking
+function expandFnPowers(str) {
+    // Convert sin^3(x) -> (sin(x))^3, ln^2(x) -> (log(x))^2, etc., supporting nested parens
+    const re = /\b(arcsin|arctan|arccos|sin|cos|tan|sec|csc|cot|log|ln)\s*\^\s*(-?\d+|\([^()]+\))\s*\(/g;
+    let out = str;
+    let safety = 10;
+    while (safety-- > 0) {
+        re.lastIndex = 0;
+        const m = re.exec(out);
+        if (!m) break;
+        const fn = m[1] === 'ln' ? 'log' : m[1];
+        const exp = m[2];
+        const openIdx = m.index + m[0].length - 1;
+        let depth = 0, closeIdx = -1;
+        for (let i = openIdx; i < out.length; i++) {
+            if (out[i] === '(') depth++;
+            else if (out[i] === ')') {
+                depth--;
+                if (depth === 0) { closeIdx = i; break; }
+            }
+        }
+        if (closeIdx === -1) break;
+        const arg = out.slice(openIdx + 1, closeIdx);
+        out = out.slice(0, m.index) + `(${fn}(${arg}))^${exp}` + out.slice(closeIdx + 1);
+    }
+    return out;
+}
+
 function normalizeIntegralInput(s) {
     if (!s) return '';
     let str = s.trim();
-    // Strip trailing "+ C" or "+ c"
-    str = str.replace(/\s*\+\s*[cC]\s*$/, '');
+    // Strip trailing arbitrary constant term (+ C, - C, + c, + C1, + c_1, etc.)
+    str = str.replace(/\s*[+-]\s*c(?:_?\d+)?\s*$/i, '');
     str = str.toLowerCase();
-    // Convert ln|...| -> log(abs(...)) and ln(...) -> log(...)
-    str = str.replace(/ln\s*\|([^|]+)\|/g, 'log(abs($1))');
+    // Convert ln^n|...| -> (log(abs(...)))^n and ln|...| -> log(abs(...))
+    str = str.replace(/\bln\s*\^\s*(-?\d+)\s*\|([^|]+)\|/g, '(log(abs($2)))^$1');
+    str = str.replace(/\bln\s*\|([^|]+)\|/g, 'log(abs($1))');
+    // Convert textbook function powers like sin^3(x) -> (sin(x))^3, ln^2(x) -> (log(x))^2
+    str = expandFnPowers(str);
+    // Convert ln -> log
     str = str.replace(/\bln\b/g, 'log');
+    // Convert space-separated single-token args like "ln x" -> "log(x)", "sqrt x" -> "sqrt(x)", "sin x" -> "sin(x)"
+    str = str.replace(/\b(log|sqrt|sin|cos|tan|sec|csc|cot)\s+([a-z]\b|\d+(?:\.\d+)?)(?!\s*\()/g, '$1($2)');
+
+    // Protect known function names and pi from implicit-multiplication rules
+    const tokens = [];
+    const protectRe = /\b(arcsin|arctan|arccos|asin|atan|acos|sqrt|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|log|abs|exp)\b/g;
+    str = str.replace(protectRe, (m) => {
+        const id = tokens.length;
+        tokens.push(m);
+        return `\uE000${id}\uE001`;
+    });
+    str = str.replace(/\bpi\b/g, '\uE002');
+
     // Implicit multiplication
-    str = str.replace(/(\d)([a-z(])/g, '$1*$2');
-    str = str.replace(/\)(\w|\()/g, ')*$1');
-    str = str.replace(/\b([xtu])(?=[a-z(])/g, '$1*');
-    str = str.replace(/e\^([a-z0-9]+)/gi, 'e^($1)');
+    str = str.replace(/(\d)([a-z(\uE000\uE002])/g, '$1*$2');
+    str = str.replace(/\)([\w(\uE000\uE002])/g, ')*$1');
+    str = str.replace(/\uE002([a-z(\uE000])/g, '\uE002*$1');
+    str = str.replace(/\b([xtu])(?=[a-z(\uE000\uE002])/g, '$1*');
+    str = str.replace(/\b([xtu])\s+(?=\uE000|\uE002|e\b|\()/g, '$1*');
+    // Normalize bare exponents on e: e^-x -> e^(-x), e^2*x -> e^(2*x), e^-2*x -> e^(-2*x)
+    str = str.replace(/\be\^\s*(-?[a-z0-9]+(?:\*[a-z0-9]+)*)/g, 'e^($1)');
+
+    // Restore protected tokens
+    str = str.replace(/\uE002/g, 'pi');
+    str = str.replace(/\uE000(\d+)\uE001/g, (_, id) => tokens[parseInt(id, 10)]);
     return str;
 }
 
@@ -2327,7 +2671,7 @@ function checkIntegralAnswer(userRaw, prob) {
 }
 
 // Rendering
-window.updateLivePreview = function() {
+window.updateLivePreview = function () {
     const inp = document.getElementById('answer-input');
     const prev = document.getElementById('live-preview');
     if (!inp || !prev) return;
@@ -2426,31 +2770,32 @@ function render() {
                     <h3>Topics</h3>
                     <div class="checkbox-group">
                         ${Object.keys(state.rules).map(rule => {
-                            const reqLvl = RULE_REQS[rule] || 1;
-                            const careerLocked = state.mode === 'career' && state.level < reqLvl;
-                            const tidHidden = state.mode === 'ruleIdentification' && rule === 'definite';
-                            const isLocked = careerLocked || tidHidden;
-                            const tag = tidHidden ? '(N/A)' : (careerLocked ? `(Lvl ${reqLvl})` : '');
-                            return `
-                            <label class="${isLocked ? 'locked' : ''}">
-                                <input type="checkbox" id="rule-${rule}" ${state.rules[rule] && !isLocked ? 'checked' : ''} ${isLocked ? 'disabled' : ''} onchange="toggleRule('${rule}')">
+        const reqLvl = RULE_REQS[rule] || 1;
+        const careerLocked = state.mode === 'career' && state.level < reqLvl;
+        const tidHidden = state.mode === 'ruleIdentification' && rule === 'definite';
+        const isLocked = careerLocked || tidHidden;
+        const tag = tidHidden ? '(N/A)' : (careerLocked ? `(Lvl ${reqLvl})` : '');
+        return `
+                            <label class="${isLocked ? 'locked' : ''}" ${isLocked ? 'aria-disabled="true"' : ''}>
+                                <input type="checkbox" id="rule-${rule}" ${state.rules[rule] && !isLocked ? 'checked' : ''} ${isLocked ? 'disabled aria-disabled="true"' : ''} onchange="toggleRule('${rule}')">
                                 ${RULE_LABELS[rule]} ${tag ? `<span class="rule-tag">${tag}</span>` : ''}
                             </label>`;
-                        }).join('')}
+    }).join('')}
                     </div>
+                    ${state.ruleError ? `<div id="rule-error" class="rule-error" role="alert">${escapeHtml(state.ruleError)}</div>` : ''}
                 </div>
                 <div class="options-section">
                     <h3>Difficulty</h3>
                     <div class="radio-group">
                         ${['easy', 'medium', 'hard', 'very hard'].map(diff => {
-                            const reqLvl = diff === 'medium' ? 3 : (diff === 'hard' ? 5 : (diff === 'very hard' ? 8 : 1));
-                            const isLocked = state.mode === 'career' && state.level < reqLvl;
-                            return `
-                            <label class="${isLocked ? 'locked' : ''}">
-                                <input type="radio" name="difficulty" value="${diff}" ${state.difficulty === diff ? 'checked' : ''} ${isLocked ? 'disabled' : ''} onchange="setDifficulty('${diff}')">
+        const reqLvl = diff === 'medium' ? 3 : (diff === 'hard' ? 5 : (diff === 'very hard' ? 8 : 1));
+        const isLocked = state.mode === 'career' && state.level < reqLvl;
+        return `
+                            <label class="${isLocked ? 'locked' : ''}" ${isLocked ? 'aria-disabled="true"' : ''}>
+                                <input type="radio" name="difficulty" value="${diff}" ${state.difficulty === diff ? 'checked' : ''} ${isLocked ? 'disabled aria-disabled="true"' : ''} onchange="setDifficulty('${diff}')">
                                 ${diff.charAt(0).toUpperCase() + diff.slice(1)} ${isLocked ? `<span class="rule-tag">(Lvl ${reqLvl})</span>` : ''}
                             </label>`;
-                        }).join('')}
+    }).join('')}
                     </div>
                 </div>
                 ${state.mode === 'practice' ? `
@@ -2493,6 +2838,14 @@ function render() {
                             <span class="ta-miss-yours">Yours: <code>${escapeHtml(mp.userAnswer)}</code></span>
                             <span class="ta-miss-correct">Answer: ${katex.renderToString(mp.correctTex, { throwOnError: false })}</span>
                         </div>
+                        ${mp.steps && mp.steps.length > 0 ? `
+                        <details class="ta-miss-steps">
+                            <summary>Show worked steps</summary>
+                            <div class="ta-miss-steps-body">
+                                ${mp.steps.map(st => `<div class="step-item">${renderInlineMath(st)}</div>`).join('')}
+                            </div>
+                        </details>
+                        ` : ''}
                     </div>
                 `).join('')}
             </div>
@@ -2501,6 +2854,7 @@ function render() {
         ` : `
         <div class="glass-card fade-in">
             <div class="practice-area">
+                ${state.problem && state.problem.challengeTag ? `<div class="challenge-badge">${escapeHtml(state.problem.challengeTag)}</div>` : ''}
                 ${state.problem && state.problem.prompt ? `<p class="problem-prompt">${escapeHtml(state.problem.prompt)}</p>` : ''}
                 <div class="problem-container" id="math-display">
                     <!-- KaTeX renders here -->
@@ -2515,7 +2869,7 @@ function render() {
                 ` : ''}
                 <div class="input-group" style="display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap;">
                     ${TECHNIQUE_ID_KEYS.map(r => `
-                    <button class="btn ${state.selectedRule === r ? 'selected' : ''}" onclick="selectRule('${r}')" style="background: ${state.selectedRule === r ? '#2563eb' : '#1e293b'}; border: 2px solid ${state.selectedRule === r ? '#3b82f6' : '#334155'};" ${state.waitingForNext ? 'disabled' : ''}>${RULE_LABELS[r]}</button>
+                    <button type="button" class="btn ${state.selectedRule === r ? 'selected' : ''}" onclick="selectRule('${r}')" aria-pressed="${state.selectedRule === r ? 'true' : 'false'}" style="background: ${state.selectedRule === r ? '#2563eb' : '#1e293b'}; border: 2px solid ${state.selectedRule === r ? '#3b82f6' : '#334155'};" ${state.waitingForNext ? 'disabled' : ''}>${TECHNIQUE_ID_LABELS[r]}</button>
                     `).join('')}
                 </div>
                 ` : state.mode === 'quiz' ? `
@@ -2525,14 +2879,17 @@ function render() {
                     <code class="preview-text">${escapeHtml(state.currentInput)}</code>
                 </div>
                 ` : ''}
-                <div class="quiz-options-container">
+                <div class="quiz-options-container" role="radiogroup" aria-label="Answer choices">
                     ${state.problem && state.problem.quizData ? state.problem.quizData.options.map(opt => {
-                        const isSelected = state.selectedQuizOption === opt.id;
-                        const isCorrect = state.waitingForNext && opt.id === state.problem.quizData.correctOptionId;
-                        const isWrongSelected = state.waitingForNext && isSelected && !isCorrect;
-                        const statusClass = isCorrect ? 'correct-opt' : (isWrongSelected ? 'wrong-opt' : (isSelected ? 'selected-opt' : ''));
-                        return `
+        const isSelected = state.selectedQuizOption === opt.id;
+        const isCorrect = state.waitingForNext && opt.id === state.problem.quizData.correctOptionId;
+        const isWrongSelected = state.waitingForNext && isSelected && !isCorrect;
+        const statusClass = isCorrect ? 'correct-opt' : (isWrongSelected ? 'wrong-opt' : (isSelected ? 'selected-opt' : ''));
+        return `
                         <button type="button"
+                                role="radio"
+                                aria-checked="${isSelected ? 'true' : 'false'}"
+                                aria-pressed="${isSelected ? 'true' : 'false'}"
                                 class="quiz-option-card ${statusClass}"
                                 onclick="selectQuizOption('${opt.id}')"
                                 ondblclick="selectQuizOption('${opt.id}'); handleSubmit();"
@@ -2545,7 +2902,7 @@ function render() {
                             ${isCorrect ? '<span class="quiz-opt-badge check">✓</span>' : ''}
                             ${isWrongSelected ? '<span class="quiz-opt-badge cross">✗</span>' : ''}
                         </button>`;
-                    }).join('') : ''}
+    }).join('') : ''}
                 </div>
                 ` : `
                 <div class="input-group">
@@ -2613,11 +2970,11 @@ function render() {
                     <h3 style="margin-bottom: 1rem; color: #cbd5e1; text-align: left;">Step-by-Step Guidance:</h3>
                     <ul class="steps-list" style="text-align: left; list-style-position: inside; color: #f8fafc;">
                         ${state.problem ? state.problem.steps.slice(0, state.stepsRevealed).map(step => {
-                            const htmlStep = step.replace(/\$(.*?)\$/g, (_, math) => {
-                                return katex.renderToString(math.trim(), { throwOnError: false });
-                            });
-                            return `<li class="step-item fade-in" style="margin-bottom: 0.8rem; line-height: 1.5;">${htmlStep}</li>`;
-                        }).join('') : ''}
+        const htmlStep = step.replace(/\$(.*?)\$/g, (_, math) => {
+            return katex.renderToString(math.trim(), { throwOnError: false });
+        });
+        return `<li class="step-item fade-in" style="margin-bottom: 0.8rem; line-height: 1.5;">${htmlStep}</li>`;
+    }).join('') : ''}
                     </ul>
                 </div>
             </div>
@@ -2654,7 +3011,7 @@ function render() {
                     const len = input.value.length;
                     input.setSelectionRange(len, len);
                 }
-            } catch (e) {}
+            } catch (e) { }
         }
     }
 }
@@ -2665,12 +3022,13 @@ function clearTimerInterval() {
         timerIntervalId = null;
     }
     state.timerActive = false;
+    state.deadline = 0;
 }
-window.stopTimer = function() {
+window.stopTimer = function () {
     clearTimerInterval();
     render();
 };
-window.startTimer = function() {
+window.startTimer = function () {
     const inp = document.getElementById('timer-input');
     const rawVal = inp ? inp.value.trim() : '';
     const secs = parseInt(rawVal, 10);
@@ -2683,11 +3041,12 @@ window.startTimer = function() {
     state.timerError = '';
     clearTimerInterval();
     state.practiceTimeLimit = secs;
+    state.deadline = Date.now() + secs * 1000;
     state.timeLeft = secs;
     state.timerActive = true;
     timerIntervalId = setInterval(() => {
         if (!state.timerActive) return;
-        state.timeLeft--;
+        state.timeLeft = Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000));
         const td = document.getElementById('timer-display');
         if (state.timeLeft <= 0) {
             clearTimerInterval();
@@ -2696,13 +3055,13 @@ window.startTimer = function() {
             render();
         } else if (td) {
             td.textContent = `${Math.floor(state.timeLeft / 60)}:${(state.timeLeft % 60).toString().padStart(2, '0')}`;
-            if (state.timeLeft <= 10) td.style.color = '#ef4444';
+            td.style.color = state.timeLeft <= 10 ? '#ef4444' : '';
         }
     }, 1000);
     render();
 };
 
-window.nextProblem = function() {
+window.nextProblem = function () {
     state.waitingForNext = false;
     state.solutionRevealed = false;
     state.hintsRevealed = 0;
@@ -2717,23 +3076,14 @@ window.nextProblem = function() {
     render();
 };
 
-window.showNextHint = function() {
+window.showNextHint = function () {
     if (!state.problem || !state.problem.hints) return;
     if (state.hintsRevealed >= state.problem.hints.length) return;
     state.hintsRevealed++;
     render();
 };
 
-window.showNextStep = function() {
-    if (!state.problem || state.stepsRevealed >= state.problem.steps.length) return;
-    state.stepsRevealed++;
-    if (state.stepsRevealed >= state.problem.steps.length) {
-        state.solutionRevealed = true;
-    }
-    render();
-};
-
-window.showAllSteps = function() {
+window.showAllSteps = function () {
     if (!state.problem) return;
     state.stepsRevealed = state.problem.steps.length;
     state.solutionRevealed = true;
@@ -2741,13 +3091,14 @@ window.showAllSteps = function() {
     render();
 };
 
-window.toggleRule = function(rule) {
+window.toggleRule = function (rule) {
     if (state.mode === 'career' && state.level < (RULE_REQS[rule] || 1)) return;
     if (state.mode === 'ruleIdentification' && rule === 'definite') return;
+    state.ruleError = '';
     state.rules[rule] = !state.rules[rule];
     if (!Object.values(state.rules).some(v => v)) {
         state.rules[rule] = true;
-        alert('At least one technique must be selected!');
+        state.ruleError = 'At least one technique must stay selected.';
         render();
         return;
     }
@@ -2756,36 +3107,37 @@ window.toggleRule = function(rule) {
     else render();
 };
 
-window.selectRule = function(rule) {
+window.selectRule = function (rule) {
     if (state.gameOver || state.waitingForNext) return;
     state.selectedRule = rule;
     render();
 };
 
-window.selectQuizOption = function(optId) {
+window.selectQuizOption = function (optId) {
     if (state.gameOver || state.waitingForNext) return;
     state.selectedQuizOption = optId;
     render();
 };
 
-window.setDifficulty = function(diff) {
+window.setDifficulty = function (diff) {
     state.difficulty = diff;
     nextProblem();
 };
 
-window.skipProblem = function() {
+window.skipProblem = function () {
     if (state.mode === 'timeAttack' && state.timerActive && state.problem && !state.gameOver) {
         state.missedProblems.push({
             tex: state.problem.tex,
             userAnswer: '(skipped)',
-            correctTex: state.problem.correctTex
+            correctTex: state.problem.correctTex,
+            steps: state.problem.steps || []
         });
         state.streak = 0;
     }
     nextProblem();
 };
 
-window.setMode = function(mode) {
+window.setMode = function (mode) {
     // Save current mode's topic selections before switching
     state.modeRules[state.mode] = { ...state.rules };
     state.mode = mode;
@@ -2808,7 +3160,7 @@ window.setMode = function(mode) {
 
 function timeAttackTick() {
     if (!state.timerActive || state.mode !== 'timeAttack') return;
-    state.timeLeft--;
+    state.timeLeft = Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000));
     if (state.timeLeft <= 0) {
         clearTimerInterval();
         state.gameOver = true;
@@ -2818,12 +3170,12 @@ function timeAttackTick() {
         const td = document.getElementById('timer-display');
         if (td) {
             td.textContent = `${Math.floor(state.timeLeft / 60)}:${(state.timeLeft % 60).toString().padStart(2, '0')}`;
-            if (state.timeLeft <= 10) td.style.color = '#ef4444';
+            td.style.color = state.timeLeft <= 10 ? '#ef4444' : '';
         }
     }
 }
 
-window.startTimeAttack = function() {
+window.startTimeAttack = function () {
     state.score = 0;
     state.streak = 0;
     state.roundMaxStreak = 0;
@@ -2832,13 +3184,14 @@ window.startTimeAttack = function() {
     state.timeUp = false;
     state.timeAttackReady = false;
     clearTimerInterval();
+    state.deadline = Date.now() + 60 * 1000;
     state.timeLeft = 60;
     state.timerActive = true;
     timerIntervalId = setInterval(timeAttackTick, 1000);
     nextProblem();
 };
 
-window.restartGame = function() {
+window.restartGame = function () {
     state.score = 0;
     state.streak = 0;
     state.roundMaxStreak = 0;
@@ -2858,7 +3211,7 @@ window.restartGame = function() {
     nextProblem();
 };
 
-window.handleSubmit = function() {
+window.handleSubmit = function () {
     if (state.waitingForNext || state.gameOver || !state.problem) return;
 
     let isCorrect = false;
@@ -2866,7 +3219,7 @@ window.handleSubmit = function() {
 
     if (state.mode === 'ruleIdentification') {
         if (!state.selectedRule) return;
-        rawInput = RULE_LABELS[state.selectedRule];
+        rawInput = TECHNIQUE_ID_LABELS[state.selectedRule] || RULE_LABELS[state.selectedRule];
         state.currentInput = rawInput;
         isCorrect = (state.problem.rules || [state.problem.rule]).includes(state.selectedRule);
     } else if (state.mode === 'quiz') {
@@ -2900,14 +3253,16 @@ window.handleSubmit = function() {
 
     if (isCorrect) {
         const isTypedIndef = !state.problem.isDefinite && state.mode !== 'quiz' && state.mode !== 'ruleIdentification';
-        const missingC = isTypedIndef && !/[+\-]\s*c\s*$/i.test(rawInput.trim());
+        const missingC = isTypedIndef && !/[+\-]\s*c(?:_?\d+)?\s*$/i.test(rawInput.trim());
         const cNote = missingC ? '<div class="c-reminder">&#9888; Don\'t forget <strong>+ C</strong> for indefinite integrals!</div>' : '';
+        const missingAbs = isTypedIndef && state.problem.correctExpr && state.problem.correctExpr.includes('abs(') && !/\||abs\s*\(/i.test(rawInput);
+        const absNote = missingAbs ? '<div class="c-reminder">Tip: the textbook form is <strong>ln|x|</strong> (with absolute value bars).</div>' : '';
         const techNote = state.mode === 'ruleIdentification'
             ? `<div class="tech-explain">${TECHNIQUE_EXPLANATIONS[state.problem.rule] || ''}</div>`
             : '';
 
         if (state.solutionRevealed) {
-            state.feedbackText = `Correct! (No point or XP awarded after viewing the solution.)${cNote}${techNote}`;
+            state.feedbackText = `Correct! (No point or XP awarded after viewing the solution.)${cNote}${absNote}${techNote}`;
         } else {
             state.score++;
             state.streak++;
@@ -2923,12 +3278,15 @@ window.handleSubmit = function() {
                 xpNote = ` (+${xpGain} XP)`;
             }
             saveStats();
-            state.feedbackText = `Correct!${xpNote}${cNote}${techNote}`;
+            state.feedbackText = `Correct!${xpNote}${cNote}${absNote}${techNote}`;
         }
         // Time Attack: add difficulty-based time bonus and auto-advance immediately without showing full solution
         if (state.mode === 'timeAttack') {
             const bonus = state.solutionRevealed ? 0 : (TIME_ATTACK_BONUS[state.difficulty] || 45);
-            if (bonus > 0) state.timeLeft += bonus;
+            if (bonus > 0) {
+                state.deadline += bonus * 1000;
+                state.timeLeft = Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000));
+            }
             state.lastSubmitTime = Date.now();
             nextProblem();
             state.feedbackText = bonus > 0 ? `Correct! +${bonus}s` : 'Correct!';
@@ -2948,7 +3306,8 @@ window.handleSubmit = function() {
             state.missedProblems.push({
                 tex: state.problem.tex,
                 userAnswer: rawInput,
-                correctTex: state.problem.correctTex
+                correctTex: state.problem.correctTex,
+                steps: state.problem.steps || []
             });
             state.lastSubmitTime = Date.now();
             nextProblem();
@@ -2960,7 +3319,7 @@ window.handleSubmit = function() {
         }
         let detailHtml = '';
         if (state.mode === 'ruleIdentification') {
-            detailHtml = `<div class="wrong-detail">Tip: Look for a nested function paired with its derivative (U-Sub), or a product of two distinct families like polynomial &times; exponential/trig/log (IBP).</div>`;
+            detailHtml = buildTechniqueWrongDetail(state.problem);
         } else if (state.mode !== 'quiz') {
             detailHtml = buildWrongAnswerDetail(rawInput, state.problem);
         }

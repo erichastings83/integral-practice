@@ -33,9 +33,9 @@ button, input, select, textarea {
 
 #app {
     width: 100%;
-    max-width: 1100px;
+    max-width: 1280px;
     min-width: 0;
-    padding: 2rem;
+    padding: 1.15rem 1.75rem 2rem;
 }
 
 .header {
@@ -190,53 +190,6 @@ input[type="checkbox"], input[type="radio"] {
     animation: popIn 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
 
-.feedback-correct-card {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 1rem 2.5rem;
-    background: linear-gradient(135deg, rgba(16, 185, 129, 0.25) 0%, rgba(5, 150, 105, 0.18) 100%);
-    border: 2px solid rgba(16, 185, 129, 0.6);
-    border-radius: 16px;
-    box-shadow: 0 12px 30px -5px rgba(16, 185, 129, 0.35);
-}
-
-.feedback-correct-badge {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    font-size: 1.8rem;
-    font-weight: 800;
-    color: #34d399;
-    letter-spacing: 0.05em;
-    text-shadow: 0 2px 10px rgba(16, 185, 129, 0.5);
-}
-
-.feedback-details {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 1.15rem;
-    font-weight: 600;
-    color: #e2e8f0;
-}
-
-.feedback-points {
-    color: #facc15;
-    font-weight: 700;
-}
-
-.feedback-combo {
-    color: #fb923c;
-    font-weight: 700;
-}
-
-.feedback-levelup {
-    color: #f43f5e;
-    font-weight: 700;
-}
-
 .feedback.incorrect {
     display: inline-block;
     padding: 0.85rem 1.6rem;
@@ -302,16 +255,17 @@ input[type="checkbox"], input[type="radio"] {
     border: 1px solid rgba(239, 68, 68, 0.4);
 }
 
-.btn-next {
-    background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
-    font-size: 1.25rem !important;
-    padding: 1rem 2.5rem !important;
-    box-shadow: 0 4px 15px rgba(16, 185, 129, 0.4) !important;
+.btn.btn-next {
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    border-color: #34d399;
+    font-size: 1.25rem;
+    padding: 1rem 2.5rem;
+    box-shadow: 0 4px 15px rgba(16, 185, 129, 0.4);
     animation: subtlePulse 2s infinite ease-in-out;
 }
 
-.btn-next:hover {
-    background: linear-gradient(135deg, #059669 0%, #047857 100%) !important;
+.btn.btn-next:hover {
+    background: linear-gradient(135deg, #059669 0%, #047857 100%);
     transform: translateY(-2px) scale(1.02);
 }
 
@@ -341,7 +295,7 @@ input[type="checkbox"], input[type="radio"] {
     font-size: 1.2rem;
     font-weight: 600;
     margin-bottom: 1rem;
-    color: #94a3b8;
+    color: #b0bfd2;
 }
 
 .stats-value {
@@ -387,24 +341,6 @@ input[type="checkbox"], input[type="radio"] {
     }
 }
 
-.flash-red {
-    animation: flashRed 0.3s ease-out;
-}
-
-@keyframes flashRed {
-    0% { background-color: rgba(239, 68, 68, 0.4); }
-    100% { background-color: transparent; }
-}
-
-.flash-gold {
-    animation: flashGold 0.6s ease-out;
-}
-
-@keyframes flashGold {
-    0% { background-color: rgba(234, 179, 8, 0.4); }
-    100% { background-color: transparent; }
-}
-
 .xp-bar-container {
     width: 100%;
     height: 24px;
@@ -436,8 +372,8 @@ input[type="checkbox"], input[type="radio"] {
 }
 
 .locked {
-    opacity: 0.5;
-    pointer-events: none;
+    opacity: 0.55;
+    cursor: not-allowed;
     position: relative;
 }
 .locked::after {
@@ -526,16 +462,16 @@ input[type="checkbox"], input[type="radio"] {
     box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.35);
 }
 
-.quiz-option-card.correct-opt {
-    border-color: #10b981 !important;
-    background: rgba(16, 185, 129, 0.2) !important;
-    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.35) !important;
+.quiz-options-container .quiz-option-card.correct-opt {
+    border-color: #10b981;
+    background: rgba(16, 185, 129, 0.2);
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.35);
 }
 
-.quiz-option-card.wrong-opt {
-    border-color: #ef4444 !important;
-    background: rgba(239, 68, 68, 0.18) !important;
-    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.3) !important;
+.quiz-options-container .quiz-option-card.wrong-opt {
+    border-color: #ef4444;
+    background: rgba(239, 68, 68, 0.18);
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.3);
     animation: shake 0.4s cubic-bezier(.36,.07,.19,.97) both;
 }
 
@@ -584,8 +520,8 @@ input[type="checkbox"], input[type="radio"] {
     justify-content: center;
 }
 
-.quiz-opt-body .katex-display {
-    margin: 0.2rem 0 !important;
+.quiz-opt-body > .katex-display {
+    margin: 0.2rem 0;
 }
 
 .none-of-above-text {
@@ -652,7 +588,7 @@ input[type="checkbox"], input[type="radio"] {
 }
 .ibp-dir {
     font-size: 0.72rem;
-    color: #94a3b8;
+    color: #b0bfd2;
     margin-left: 0.45rem;
     white-space: nowrap;
 }
@@ -724,7 +660,7 @@ input[type="checkbox"], input[type="radio"] {
 }
 .rule-tag {
     font-size: 0.78rem;
-    color: #94a3b8;
+    color: #b0bfd2;
     margin-left: 0.2rem;
 }
 
@@ -732,10 +668,6 @@ input[type="checkbox"], input[type="radio"] {
 /* ==========================================
    Phase 3: Side Panel, Button Hierarchy, Live Preview, Time Attack
    ========================================== */
-#app {
-    max-width: 1280px;
-    padding: 1.15rem 1.75rem 2rem;
-}
 .header-compact {
     display: flex;
     justify-content: space-between;
@@ -751,7 +683,7 @@ input[type="checkbox"], input[type="radio"] {
 }
 .header-compact p {
     font-size: 0.9rem;
-    color: #94a3b8;
+    color: #b0bfd2;
     margin-top: 0.15rem;
 }
 .header-stats-row {
@@ -769,7 +701,7 @@ input[type="checkbox"], input[type="radio"] {
     display: flex;
     gap: 1.25rem;
     margin: 0;
-    color: #94a3b8;
+    color: #b0bfd2;
     font-size: 0.82rem;
 }
 .header-compact .stats-board span {
@@ -787,10 +719,10 @@ input[type="checkbox"], input[type="radio"] {
     padding: 1.1rem 1.15rem;
     margin-bottom: 0;
 }
-.sidebar-options {
-    display: flex !important;
-    flex-direction: column !important;
-    gap: 0.95rem !important;
+.options-panel.sidebar-options {
+    display: flex;
+    flex-direction: column;
+    gap: 0.95rem;
 }
 .sidebar-options .options-section h3 {
     font-size: 0.78rem;
@@ -841,17 +773,17 @@ input[type="checkbox"], input[type="radio"] {
     font-size: 0.78rem;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: #94a3b8;
+    color: #b0bfd2;
     font-weight: 600;
 }
 .live-preview-pending {
-    color: #64748b;
+    color: #94a3b8;
 }
 
 .type-help {
     text-align: left;
     font-size: 0.82rem;
-    color: #94a3b8;
+    color: #b0bfd2;
     margin-top: -0.35rem;
 }
 .type-help summary {
@@ -966,9 +898,9 @@ input[type="checkbox"], input[type="radio"] {
 }
 
 /* Time Attack Ready & Miss Review */
-.ta-ready-card {
+.practice-column > .glass-card.ta-ready-card {
     text-align: center;
-    padding: 2.5rem 2rem !important;
+    padding: 2.5rem 2rem;
 }
 .ta-ready-card h2 {
     font-size: 1.75rem;
@@ -999,7 +931,7 @@ input[type="checkbox"], input[type="radio"] {
     display: block;
     font-size: 0.75rem;
     text-transform: uppercase;
-    color: #94a3b8;
+    color: #b0bfd2;
     margin-bottom: 0.2rem;
 }
 .ta-summary-stats strong {
@@ -1048,9 +980,9 @@ input[type="checkbox"], input[type="radio"] {
     .practice-column {
         order: 1;
     }
-    .sidebar-options {
-        display: grid !important;
-        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)) !important;
+    .options-panel.sidebar-options {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
     }
     .header-compact {
         justify-content: center;
@@ -1074,5 +1006,66 @@ input[type="checkbox"], input[type="radio"] {
     .input-group input[type="text"] {
         font-size: 1rem;
         padding: 0.8rem 0.9rem;
+    }
+}
+
+.challenge-badge {
+    display: inline-block;
+    margin-bottom: 0.35rem;
+    padding: 0.22rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.rule-error {
+    color: #fca5a5;
+    font-size: 0.78rem;
+    margin-top: 0.35rem;
+}
+
+.ta-miss-steps {
+    margin-top: 0.5rem;
+    font-size: 0.88rem;
+}
+.ta-miss-steps summary {
+    cursor: pointer;
+    color: #93c5fd;
+    font-weight: 600;
+    user-select: none;
+    width: fit-content;
+}
+.ta-miss-steps summary:hover {
+    text-decoration: underline;
+}
+.ta-miss-steps-body {
+    margin-top: 0.45rem;
+    padding: 0.6rem 0.75rem;
+    background: rgba(0, 0, 0, 0.22);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+button:focus-visible,
+.btn:focus-visible,
+.quiz-option-card:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
 }

@@ -666,7 +666,7 @@ input[type="checkbox"], input[type="radio"] {
 
 
 /* ==========================================
-   Phase 3: Side Panel, Button Hierarchy, Live Preview, Time Attack
+   Phase 3: Side Panel, Button Hierarchy, Live Preview, Timed Mode
    ========================================== */
 .header-compact {
     display: flex;
@@ -897,7 +897,7 @@ input[type="checkbox"], input[type="radio"] {
     min-height: 1em;
 }
 
-/* Time Attack Ready & Miss Review */
+/* Timed Mode Ready & Miss Review */
 .practice-column > .glass-card.ta-ready-card {
     text-align: center;
     padding: 2.5rem 2rem;

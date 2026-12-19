@@ -9,7 +9,7 @@ An interactive web application for practicing integral calculus, featuring multi
   - *Practice Mode*: Untimed practice with immediate step-by-step breakdown.
   - *Quiz Mode*: Multiple-choice practice with realistic calculus distractors.
   - *Technique Identification*: Identify which integration technique fits each integral.
-  - *Time Attack / Career Mode*: Timed challenges and XP/level progression stored locally.
+  - *Timed Mode / Career Mode*: Timed challenges and XP/level progression stored locally.
 - **Interactive Math**: Rendered with [KaTeX](https://katex.org/) and verified with [math.js](https://mathjs.org/).
 
 ## Deployment

@@ -192,7 +192,7 @@
             summary.unitTests.p3_modeIsolation = p3_iso ? 'PASS' : `FAIL: noXp=${noXpInPractice} quiz=${quizNotOverwritten} prac=${practiceRestored}`;
             if (!p3_iso) recordFail('unit_p3_iso', summary.unitTests.p3_modeIsolation);
 
-            // 3. Time Attack start button, auto-advance, miss logging, round streak
+            // 3. Timed Mode start button, auto-advance, miss logging, round streak
             setMode('timeAttack');
             const taWaitsForStart = state.timeAttackReady === true && state.timerActive === false;
             startTimeAttack();

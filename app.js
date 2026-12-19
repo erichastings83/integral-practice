@@ -2735,7 +2735,7 @@ function render() {
                 </div>
                 <div class="stats-board">
                     <div>High Score: <span>${state.highScore}</span></div>
-                    ${state.mode === 'timeAttack' ? `<div>Time Attack Best: <span>${state.taHighScore}</span></div>` : ''}
+                    ${state.mode === 'timeAttack' ? `<div>Timed Mode Best: <span>${state.taHighScore}</span></div>` : ''}
                     <div>Max Streak: <span>${state.maxStreak}</span></div>
                 </div>
             </div>
@@ -2768,7 +2768,7 @@ function render() {
                         </label>
                         <label>
                             <input type="radio" name="mode" value="timeAttack" ${state.mode === 'timeAttack' ? 'checked' : ''} onchange="setMode('timeAttack')">
-                            Time Attack (60s)
+                            Timed Mode (60s)
                         </label>
                         <label>
                             <input type="radio" name="mode" value="ruleIdentification" ${state.mode === 'ruleIdentification' ? 'checked' : ''} onchange="setMode('ruleIdentification')">
@@ -2825,9 +2825,9 @@ function render() {
         <section class="practice-column">
         ${state.mode === 'timeAttack' && state.timeAttackReady ? `
         <div class="glass-card fade-in ta-ready-card">
-            <h2>Time Attack &mdash; 60 Seconds</h2>
+            <h2>Timed Mode &mdash; 60 Seconds</h2>
             <p>Choose your topics and difficulty on the left, then click <strong>Start</strong> when ready. Correct answers add bonus time (<strong>+${TIME_ATTACK_BONUS[state.difficulty] || 45}s</strong> on ${state.difficulty.charAt(0).toUpperCase() + state.difficulty.slice(1)}); answers auto-advance and missed problems are saved for review at the end.</p>
-            <button class="btn btn-primary" id="btn-start-ta" onclick="startTimeAttack()">Start Time Attack</button>
+            <button class="btn btn-primary" id="btn-start-ta" onclick="startTimeAttack()">Start Timed Mode</button>
         </div>
         ` : state.gameOver ? `
         <div class="glass-card fade-in" style="text-align: center;">
@@ -3291,7 +3291,7 @@ window.handleSubmit = function () {
             saveStats();
             state.feedbackText = `Correct!${xpNote}${cNote}${absNote}${techNote}`;
         }
-        // Time Attack: add difficulty-based time bonus and auto-advance immediately without showing full solution
+        // Timed Mode: add difficulty-based time bonus and auto-advance immediately without showing full solution
         if (state.mode === 'timeAttack') {
             const bonus = state.solutionRevealed ? 0 : (TIME_ATTACK_BONUS[state.difficulty] || 45);
             if (bonus > 0) {

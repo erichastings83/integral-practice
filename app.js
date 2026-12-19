@@ -280,7 +280,7 @@ const generators = {
                 for (let attempt = 0; attempt < 24 && !added; attempt++) {
                     let kind = pool[rnd(0, pool.length - 1)];
                     if (intTerms.length === 0 && kind === 'const') kind = 'poly';
-                    const cSuffix = numTerms > 1 ? '' : ' + C';
+                    const cSuffix = ' + C';
 
                     if (kind === 'poly') {
                         const a = rnz(-6, 6);
@@ -2582,15 +2582,24 @@ function normalizeIntegralInput(s) {
     // Strip trailing arbitrary constant term (+ C, - C, + c, + C1, + c_1, etc.)
     str = str.replace(/\s*[+-]\s*c(?:_?\d+)?\s*$/i, '');
     str = str.toLowerCase();
-    // Convert ln^n|...| -> (log(abs(...)))^n and ln|...| -> log(abs(...))
-    str = str.replace(/\bln\s*\^\s*(-?\d+)\s*\|([^|]+)\|/g, '(log(abs($2)))^$1');
+    // Normalize common unicode math symbols
+    str = str.replace(/[\u2212\u2013\u2014]/g, '-').replace(/[\u00d7\u00b7]/g, '*').replace(/\u03c0/g, 'pi').replace(/\u221a/g, 'sqrt');
+    // Normalize bare exponents on e BEFORE splitting digits from letters so 2e^-2x -> 2*e^(-2*x), e^2*x stays (e^2)*x, and e^sqrt(x) is untouched
+    str = str.replace(/(?<![a-z])e\^\s*(-?(?:\d*[a-z]+|\d+)(?:\^\d+)?)(?![a-z]|\s*\()/g, 'e^($1)');
+    // Split digits before letters FIRST (not before '(' or '|') so \b matches 5ln|t|, 5ln(abs(t)), 2tan(x), 2sin^3(x), 3pi, 3e^x
+    str = str.replace(/(\d)([a-z])/g, '$1*$2');
+    // Split variable (x, t, u) immediately before a function name (e.g. xln(x), tln|t|, xsin(x), tcos(t)) without breaking tan(x)
+    str = str.replace(/\b([xtu])(?=(?:arcsin|arctan|arccos|asin|atan|acos|sqrt|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|ln|log|abs|exp)\b)/g, '$1*');
+    // Convert ln^n|...| -> (log(abs(...)))^n, ln|...| -> log(abs(...)), and general |...| -> abs(...)
+    str = str.replace(/\bln\s*\^\s*(-?\d+|\([^()]+\))\s*\|([^|]+)\|/g, '(log(abs($2)))^$1');
     str = str.replace(/\bln\s*\|([^|]+)\|/g, 'log(abs($1))');
+    str = str.replace(/\|([^|]+)\|/g, 'abs($1)');
     // Convert textbook function powers like sin^3(x) -> (sin(x))^3, ln^2(x) -> (log(x))^2
     str = expandFnPowers(str);
     // Convert ln -> log
     str = str.replace(/\bln\b/g, 'log');
-    // Convert space-separated single-token args like "ln x" -> "log(x)", "sqrt x" -> "sqrt(x)", "sin x" -> "sin(x)"
-    str = str.replace(/\b(log|sqrt|sin|cos|tan|sec|csc|cot)\s+([a-z]\b|\d+(?:\.\d+)?)(?!\s*\()/g, '$1($2)');
+    // Convert space-separated single-token args like "ln x" -> "log(x)", "sqrt x" -> "sqrt(x)", "sin 2x" -> "sin(2*x)"
+    str = str.replace(/\b(log|sqrt|sin|cos|tan|sec|csc|cot)\s+([a-z0-9]+(?:\*[a-z0-9]+)*)(?!\s*\()/g, '$1($2)');
 
     // Protect known function names and pi from implicit-multiplication rules
     const tokens = [];
@@ -2604,13 +2613,13 @@ function normalizeIntegralInput(s) {
 
     // Implicit multiplication
     str = str.replace(/(\d)([a-z(\uE000\uE002])/g, '$1*$2');
+    str = str.replace(/(\d)\s+(?=[a-z(\uE000\uE002])/g, '$1*');
     str = str.replace(/\)([\w(\uE000\uE002])/g, ')*$1');
+    str = str.replace(/\)\s+(?=[a-z(\uE000\uE002])/g, ')*');
     str = str.replace(/\uE002\s*(?=[a-z(\uE000])/g, '\uE002*');
     str = str.replace(/\be(?=[xtu(\uE000\uE002])/g, 'e*');
     str = str.replace(/\b([xtu])(?=[a-z(\uE000\uE002])/g, '$1*');
     str = str.replace(/\b([xtue])\s+(?=\uE000|\uE002|[xtue]\b|\()/g, '$1*');
-    // Normalize bare exponents on e: e^-x -> e^(-x), e^2*x -> e^(2*x), e^-2*x -> e^(-2*x)
-    str = str.replace(/\be\^\s*(-?[a-z0-9]+(?:\*[a-z0-9]+)*)/g, 'e^($1)');
 
     // Restore protected tokens
     str = str.replace(/\uE002/g, 'pi');
@@ -2643,7 +2652,7 @@ function checkIntegralAnswer(userRaw, prob) {
     }
 
     // For indefinite integrals, F_user(x) - F_correct(x) must be constant across test points!
-    const testPoints = [0.4, 0.9, 1.4, 2.1, 2.8, 3.5];
+    const testPoints = [0.4, 1.2, 1.7, 2.3, 2.9, 3.6, 4.3];
     const diffs = [];
     let maxCorrectScale = 1;
     for (const pt of testPoints) {
@@ -2652,7 +2661,7 @@ function checkIntegralAnswer(userRaw, prob) {
             const uVal = userCode.evaluate(scope);
             const cVal = correctCode.evaluate(scope);
             if (typeof cVal !== 'number' || isNaN(cVal) || !isFinite(cVal)) continue;
-            if (typeof uVal !== 'number' || isNaN(uVal) || !isFinite(uVal)) return { isCorrect: false };
+            if (typeof uVal !== 'number' || isNaN(uVal) || !isFinite(uVal)) continue;
             maxCorrectScale = Math.max(maxCorrectScale, abs(cVal));
             diffs.push(uVal - cVal);
         } catch (e) {
@@ -2933,7 +2942,8 @@ function render() {
                             <span><code>sqrt(x)</code> &rarr; square root</span>
                             <span><code>x^(1/3)</code> &rarr; cube root</span>
                             <span><code>e^(2x)</code> &rarr; exponential</span>
-                            <span><code>ln|x|</code> &rarr; natural log</span>
+                            <span><code>ln|x|</code> or <code>ln(abs(x))</code> &rarr; natural log</span>
+                            <span><code>|x|</code> or <code>abs(x)</code> &rarr; absolute value</span>
                             <span><code>(3/4)*x^2</code> &rarr; fraction</span>
                             <span><code>pi</code>, <code>e</code> &rarr; constants</span>
                             <span><code>+ C</code> &rarr; constant (reminded if omitted)</span>

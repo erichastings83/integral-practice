@@ -2600,14 +2600,15 @@ function normalizeIntegralInput(s) {
         tokens.push(m);
         return `\uE000${id}\uE001`;
     });
-    str = str.replace(/\bpi\b/g, '\uE002');
+    str = str.replace(/\bpi(?=\b|[xtu(\uE000])/g, '\uE002');
 
     // Implicit multiplication
     str = str.replace(/(\d)([a-z(\uE000\uE002])/g, '$1*$2');
     str = str.replace(/\)([\w(\uE000\uE002])/g, ')*$1');
-    str = str.replace(/\uE002([a-z(\uE000])/g, '\uE002*$1');
+    str = str.replace(/\uE002\s*(?=[a-z(\uE000])/g, '\uE002*');
+    str = str.replace(/\be(?=[xtu(\uE000\uE002])/g, 'e*');
     str = str.replace(/\b([xtu])(?=[a-z(\uE000\uE002])/g, '$1*');
-    str = str.replace(/\b([xtu])\s+(?=\uE000|\uE002|e\b|\()/g, '$1*');
+    str = str.replace(/\b([xtue])\s+(?=\uE000|\uE002|[xtue]\b|\()/g, '$1*');
     // Normalize bare exponents on e: e^-x -> e^(-x), e^2*x -> e^(2*x), e^-2*x -> e^(-2*x)
     str = str.replace(/\be\^\s*(-?[a-z0-9]+(?:\*[a-z0-9]+)*)/g, 'e^($1)');
 

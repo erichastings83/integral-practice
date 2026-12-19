@@ -437,6 +437,8 @@ input[type="checkbox"], input[type="radio"] {
     display: flex;
     align-items: center;
     position: relative;
+    min-width: 0;
+    max-width: 100%;
     background: rgba(15, 23, 42, 0.85);
     border: 2px solid var(--border-color);
     border-radius: 12px;
@@ -512,6 +514,7 @@ input[type="checkbox"], input[type="radio"] {
 
 .quiz-opt-body {
     flex: 1;
+    min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
     font-size: 1.15rem;
@@ -777,7 +780,7 @@ input[type="checkbox"], input[type="radio"] {
     font-weight: 600;
 }
 .live-preview-pending {
-    color: #94a3b8;
+    color: #a3b3c6;
 }
 
 .type-help {
@@ -1026,6 +1029,26 @@ input[type="checkbox"], input[type="radio"] {
     color: #fca5a5;
     font-size: 0.78rem;
     margin-top: 0.35rem;
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.sample-toggle-label {
+    display: inline-flex;
+    gap: 0.4rem;
+    align-items: center;
+    margin-bottom: 1rem;
+    cursor: pointer;
 }
 
 .ta-miss-steps {

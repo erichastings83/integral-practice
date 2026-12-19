@@ -63,7 +63,11 @@ const state = {
     waitingForNext: false,
     solutionRevealed: false,
     hintsRevealed: 0,
+    prevHintsRevealed: 0,
     stepsRevealed: 0,
+    prevStepsRevealed: 0,
+    problemAnimate: false,
+    warnedLowTime: false,
     selectedRule: null,
     selectedQuizOption: null,
     currentInput: '',
@@ -78,6 +82,7 @@ const RULE_LABELS = {
     definite: 'Definite Integrals',
     combined: 'Combined Techniques'
 };
+const TA_START_SECONDS = 60;
 const TIME_ATTACK_BONUS = {
     'easy': 30,
     'medium': 45,
@@ -94,7 +99,7 @@ const TECHNIQUE_ID_LABELS = {
 const TECHNIQUE_EXPLANATIONS = {
     basic: 'Basic Integrals: Each term can be integrated directly using elementary antiderivative rules (constant, power, exponential, trig, or 1/x) after simple algebra.',
     usub: 'U-Substitution: The integrand contains a composite (nested) function together with a factor proportional to the derivative of its inner function.',
-    parts: 'Integration by Parts: The integrand is a product of two distinct function families (such as polynomial × exponential/trig, or a logarithm) that U-Substitution does not directly cancel.',
+    parts: 'Integration by Parts: Used when the integrand is a product of two distinct function families that U-Substitution does not cancel, or a lone logarithm/inverse trig function with no elementary antiderivative.',
     combined: 'Combined Techniques: This integral requires both U-Substitution and Integration by Parts (either nested inside each other or applied to separate terms in a sum).'
 };
 
@@ -422,11 +427,13 @@ const generators = {
                         const key = `baseexp_${b}`;
                         if (usedKeys.has(key)) continue;
                         usedKeys.add(key);
+                        const aNum = Math.abs(a) === 1 ? '' : `${Math.abs(a)} \\cdot `;
+                        const antiBody = `\\frac{${aNum}${b}^{${v}}}{\\ln(${b})}`;
                         intTerms.push(fmtTermTex(frac(a), `${b}^{${v}}`));
-                        antiTerms.push(fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`));
+                        antiTerms.push(fmtTermTex(frac(a < 0 ? -1 : 1), antiBody));
                         exprParts.push(`(${a}*${b}^${v})`);
                         antiExprParts.push(`(${a}*${b}^${v}/log(${b}))`);
-                        termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `${b}^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`)])}${cSuffix} $`);
+                        termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `${b}^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a < 0 ? -1 : 1), antiBody)])}${cSuffix} $`);
                         added = true;
                     } else if (kind === 'trig') {
                         const a = rnz(-5, 5);
@@ -2123,6 +2130,7 @@ function areExpressionsEquivalent(exprA, exprB, varName, isDefinite) {
 const cleanTex = s => !s ? s : String(s)
     .replace(/- -/g, '+ ').replace(/\+ -/g, '- ')
     .replace(/(^|[\s(\[{=])(-?)1(\\(?:ln|sin|cos|tan|frac|sqrt))/g, '$1$2$3')
+    .replace(/(^|[^\d}])(\d+)\\frac\{1\}\{((?:[^{}]|\{[^{}]*\})+)\}/g, '$1\\frac{$2}{$3}')
     .replace(/(\\[a-z]+|\))\^\{1\}(?![\d}])/g, '$1');
 
 function getFunctionFamily(tex) {
@@ -2192,8 +2200,10 @@ function generateDistractors(rule, varName, difficulty, correctTex, correctExpr,
         }
     }
 
-    // 1b. Sign error: negate entire expression (e.g. F(a) - F(b) for definite, or leading sign flip)
-    const negatedCore = core.startsWith('-') ? core.slice(1).trim() : '-' + core;
+    // 1b. Sign error: negate entire expression (wrap multi-term cores so display matches stored -1*(...))
+    const negatedCore = terms.length >= 2
+        ? `-\\left(${core}\\right)`
+        : (core.startsWith('-') ? core.slice(1).trim() : '-' + core);
     tryAdd(wrapC(negatedCore), `(-1*(${correctExpr}))`);
 
     // 1c. Forgot chain-rule factor (missing 1/k): detect inner linear coefficient k in (kx...) or ^{kx}
@@ -2482,10 +2492,13 @@ function buildTechniqueWrongDetail(prob) {
     } else if (prob.rule === 'parts') {
         const uM = allSteps.match(/u =<\/span> \$ ([^$]+) \$/);
         const dvM = allSteps.match(/dv =<\/span> \$ ([^$]+) \$/);
-        if (uM && dvM) {
+        const isLoneLogOrInv = uM && dvM && /\\(?:ln|arcsin|arctan)/.test(uM[1]) && !new RegExp(`(^|[^a-z\\\\])${prob.varName}(?![a-z])`).test(dvM[1].replace(/\\,d[a-z]\b/, ''));
+        if (isLoneLogOrInv) {
+            msg = `A logarithm (or inverse trig function) has no elementary antiderivative, so use <strong>IBP</strong> with $ u = ${uM[1]} $ and $ dv = ${dvM[1]} $.`;
+        } else if (uM && dvM) {
             msg = `This integral is a product of two distinct families where setting $ u = ${uM[1]} $ and $ dv = ${dvM[1]} $ simplifies it under $ \\int u\\,dv = uv - \\int v\\,du $ — so <strong>IBP</strong> fits.`;
         } else {
-            msg = `This integral is a product of two distinct function families (or a logarithm) that U-Sub does not cancel — so <strong>IBP</strong> fits.`;
+            msg = `This integral is a product of two distinct function families (or a lone logarithm) that U-Sub does not cancel — so <strong>IBP</strong> fits.`;
         }
     } else if (prob.rule === 'combined') {
         if (/split into/i.test(s0)) {
@@ -2600,9 +2613,19 @@ function normalizeIntegralInput(s) {
     let str = s.trim();
     // Strip trailing arbitrary constant term (+ C, - C, + c, + C1, + c_1, etc.)
     str = str.replace(/\s*[+-]\s*c(?:_?\d+)?\s*$/i, '');
+    // Map Unicode superscripts (², ³, ⁴, ⁻², etc.) to ^n
+    const supMap = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-' };
+    str = str.replace(/[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, m => {
+        const mapped = m.split('').map(ch => supMap[ch] || '').join('');
+        return mapped.startsWith('-') ? `^(${mapped})` : `^${mapped}`;
+    });
     str = str.toLowerCase();
-    // Normalize common unicode math symbols
-    str = str.replace(/[\u2212\u2013\u2014]/g, '-').replace(/[\u00d7\u00b7]/g, '*').replace(/\u03c0/g, 'pi').replace(/\u221a/g, 'sqrt');
+    // Normalize common unicode math symbols; √x / √2 -> sqrt(x) / sqrt(2), √(...) -> sqrt(...)
+    str = str.replace(/[\u2212\u2013\u2014]/g, '-').replace(/[\u00d7\u00b7]/g, '*').replace(/\u03c0/g, 'pi');
+    str = str.replace(/\u221a\s*\(/g, 'sqrt(');
+    str = str.replace(/\u221a\s*([a-z]|\d+(?:\.\d+)?)/g, 'sqrt($1)');
+    // Function name directly followed by digits (+ optional variable): sin2x -> sin(2x), ln2 -> ln(2), log2 -> log(2)
+    str = str.replace(/\b(sin|cos|tan|sec|csc|cot|ln|log)(\d+[a-z]?)(?![a-z0-9(])/g, '$1($2)');
     // Normalize bare exponents on e BEFORE splitting digits from letters so 2e^-2x -> 2*e^(-2*x), e^2*x stays (e^2)*x, and e^sqrt(x) is untouched
     str = str.replace(/(?<![a-z])e\^\s*(-?(?:\d*[a-z]+|\d+)(?:\^\d+)?)(?![a-z]|\s*\()/g, 'e^($1)');
     // Split digits before letters FIRST (not before '(' or '|') so \b matches 5ln|t|, 5ln(abs(t)), 2tan(x), 2sin^3(x), 3pi, 3e^x
@@ -2724,6 +2747,11 @@ window.updateLivePreview = function () {
     }
 };
 
+function announceStatus(msg) {
+    const el = document.getElementById('sr-status');
+    if (el && msg) el.textContent = msg;
+}
+
 function render() {
     const existingInput = document.getElementById('answer-input');
     let savedSelStart = null;
@@ -2738,10 +2766,13 @@ function render() {
 
     const xpNeeded = getXpForLevel(state.level);
     const xpPercent = Math.min(100, Math.floor((state.xp / xpNeeded) * 100));
+    const animateCard = state.problemAnimate;
+    state.problemAnimate = false;
 
     const app = document.getElementById('app');
     app.innerHTML = `
-        <div class="header header-compact fade-in">
+        <div id="sr-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+        <div class="header header-compact">
             <div class="header-title-row">
                 <h1>Integral Practice</h1>
                 <p>Master your calculus skills</p>
@@ -2768,7 +2799,7 @@ function render() {
         ` : ''}
 
         <div class="workspace-grid">
-        <aside class="glass-card controls-sidebar fade-in">
+        <aside class="glass-card controls-sidebar">
             <div class="options-panel sidebar-options">
                 <div class="options-section">
                     <h3>Game Mode</h3>
@@ -2787,7 +2818,7 @@ function render() {
                         </label>
                         <label>
                             <input type="radio" name="mode" value="timeAttack" ${state.mode === 'timeAttack' ? 'checked' : ''} onchange="setMode('timeAttack')">
-                            Timed Mode (60s)
+                            Timed Mode
                         </label>
                         <label>
                             <input type="radio" name="mode" value="ruleIdentification" ${state.mode === 'ruleIdentification' ? 'checked' : ''} onchange="setMode('ruleIdentification')">
@@ -2843,13 +2874,13 @@ function render() {
 
         <section class="practice-column">
         ${state.mode === 'timeAttack' && state.timeAttackReady ? `
-        <div class="glass-card fade-in ta-ready-card">
-            <h2>Timed Mode &mdash; 60 Seconds</h2>
-            <p>Choose your topics and difficulty on the left, then click <strong>Start</strong> when ready. Correct answers add bonus time (<strong>+${TIME_ATTACK_BONUS[state.difficulty] || 45}s</strong> on ${state.difficulty.charAt(0).toUpperCase() + state.difficulty.slice(1)}); answers auto-advance and missed problems are saved for review at the end.</p>
+        <div class="glass-card ta-ready-card">
+            <h2>Timed Mode</h2>
+            <p>You start with <strong>${TA_START_SECONDS} seconds</strong>. Each correct answer adds bonus time (<strong>+${TIME_ATTACK_BONUS[state.difficulty] || 45}s</strong> on ${state.difficulty.charAt(0).toUpperCase() + state.difficulty.slice(1)}). Choose your topics and difficulty on the left, then click <strong>Start Timed Mode</strong> when ready.</p>
             <button class="btn btn-primary" id="btn-start-ta" onclick="startTimeAttack()">Start Timed Mode</button>
         </div>
         ` : state.gameOver ? `
-        <div class="glass-card fade-in" style="text-align: center;">
+        <div class="glass-card" style="text-align: center;">
             <h2 style="color: ${state.timeUp ? '#ef4444' : '#93c5fd'}; font-size: 2.2rem; margin-bottom: 0.75rem;">${state.timeUp ? "TIME'S UP!" : (state.mode === 'timeAttack' ? "TIMED MODE ENDED" : "GAME OVER")}</h2>
             <div class="ta-summary-stats">
                 <div><span class="ta-stat-label">Final Score</span><strong>${state.score}</strong></div>
@@ -2881,7 +2912,7 @@ function render() {
             ` : `<p style="color: #86efac;">Perfect round &mdash; no missed problems!</p>`}
         </div>
         ` : `
-        <div class="glass-card fade-in">
+        <div class="glass-card${animateCard ? ' fade-in' : ''}">
             <div class="practice-area">
                 ${state.problem && state.problem.challengeTag ? `<div class="challenge-badge">${escapeHtml(state.problem.challengeTag)}</div>` : ''}
                 ${state.problem && state.problem.prompt ? `<p class="problem-prompt">${escapeHtml(state.problem.prompt)}</p>` : ''}
@@ -2992,19 +3023,19 @@ function render() {
                 <div id="feedback-msg" class="feedback ${state.feedbackClass}" aria-live="polite" role="status">${state.feedbackText}</div>
 
                 <div id="hints-container" class="hints-container" style="display: ${state.hintsRevealed > 0 && state.problem && state.problem.hints ? 'block' : 'none'};">
-                    ${state.problem && state.problem.hints ? state.problem.hints.slice(0, state.hintsRevealed).map(h => `
-                        <div class="hint-item fade-in">${renderInlineMath(h)}</div>
+                    ${state.problem && state.problem.hints ? state.problem.hints.slice(0, state.hintsRevealed).map((h, idx) => `
+                        <div class="hint-item${idx >= state.prevHintsRevealed ? ' fade-in' : ''}">${renderInlineMath(h)}</div>
                     `).join('') : ''}
                 </div>
 
                 <div id="steps-container" class="steps-container" style="display: ${state.stepsRevealed > 0 ? 'block' : 'none'};">
                     <h3 style="margin-bottom: 1rem; color: #cbd5e1; text-align: left;">Step-by-Step Guidance:</h3>
                     <ul class="steps-list" style="text-align: left; list-style-position: inside; color: #f8fafc;">
-                        ${state.problem ? state.problem.steps.slice(0, state.stepsRevealed).map(step => {
+                        ${state.problem ? state.problem.steps.slice(0, state.stepsRevealed).map((step, idx) => {
         const htmlStep = step.replace(/\$(.*?)\$/g, (_, math) => {
             return katex.renderToString(math.trim(), { throwOnError: false });
         });
-        return `<li class="step-item fade-in" style="margin-bottom: 0.8rem; line-height: 1.5;">${htmlStep}</li>`;
+        return `<li class="step-item${idx >= state.prevStepsRevealed ? ' fade-in' : ''}" style="margin-bottom: 0.8rem; line-height: 1.5;">${htmlStep}</li>`;
     }).join('') : ''}
                     </ul>
                 </div>
@@ -3045,6 +3076,8 @@ function render() {
             } catch (e) { }
         }
     }
+    state.prevHintsRevealed = state.hintsRevealed;
+    state.prevStepsRevealed = state.stepsRevealed;
 }
 
 function clearTimerInterval() {
@@ -3075,6 +3108,7 @@ window.startTimer = function () {
     state.practiceTimeLimit = mins;
     state.deadline = Date.now() + secs * 1000;
     state.timeLeft = secs;
+    state.warnedLowTime = false;
     state.timerActive = true;
     timerIntervalId = setInterval(() => {
         if (!state.timerActive) return;
@@ -3085,9 +3119,16 @@ window.startTimer = function () {
             state.feedbackText = "Time's up for this timer!";
             state.feedbackClass = 'incorrect';
             render();
-        } else if (td) {
-            td.textContent = `${Math.floor(state.timeLeft / 60)}:${(state.timeLeft % 60).toString().padStart(2, '0')}`;
-            td.style.color = state.timeLeft <= 10 ? '#ef4444' : '';
+            announceStatus("Time's up for this timer.");
+        } else {
+            if (state.timeLeft <= 10 && !state.warnedLowTime) {
+                state.warnedLowTime = true;
+                announceStatus('10 seconds remaining.');
+            }
+            if (td) {
+                td.textContent = `${Math.floor(state.timeLeft / 60)}:${(state.timeLeft % 60).toString().padStart(2, '0')}`;
+                td.style.color = state.timeLeft <= 10 ? '#ef4444' : '';
+            }
         }
     }, 1000);
     render();
@@ -3097,10 +3138,13 @@ window.nextProblem = function () {
     state.waitingForNext = false;
     state.solutionRevealed = false;
     state.hintsRevealed = 0;
+    state.prevHintsRevealed = 0;
     state.focusPending = true;
     state.feedbackText = '';
     state.feedbackClass = '';
     state.stepsRevealed = 0;
+    state.prevStepsRevealed = 0;
+    state.problemAnimate = true;
     state.selectedRule = null;
     state.selectedQuizOption = null;
     state.currentInput = '';
@@ -3198,7 +3242,14 @@ function timeAttackTick() {
         state.gameOver = true;
         state.timeUp = true;
         render();
+        announceStatus(`Time's up. Final score ${state.score}.`);
     } else {
+        if (state.timeLeft <= 10 && !state.warnedLowTime) {
+            state.warnedLowTime = true;
+            announceStatus('10 seconds remaining.');
+        } else if (state.timeLeft > 10 && state.warnedLowTime) {
+            state.warnedLowTime = false;
+        }
         const td = document.getElementById('timer-display');
         if (td) {
             td.textContent = `${Math.floor(state.timeLeft / 60)}:${(state.timeLeft % 60).toString().padStart(2, '0')}`;
@@ -3215,9 +3266,10 @@ window.startTimeAttack = function () {
     state.gameOver = false;
     state.timeUp = false;
     state.timeAttackReady = false;
+    state.warnedLowTime = false;
     clearTimerInterval();
-    state.deadline = Date.now() + 60 * 1000;
-    state.timeLeft = 60;
+    state.deadline = Date.now() + TA_START_SECONDS * 1000;
+    state.timeLeft = TA_START_SECONDS;
     state.timerActive = true;
     timerIntervalId = setInterval(timeAttackTick, 1000);
     nextProblem();
@@ -3230,6 +3282,7 @@ window.endTimedMode = function () {
     state.gameOver = true;
     state.timeUp = false;
     render();
+    announceStatus(`Timed Mode ended. Final score ${state.score}.`);
 };
 
 window.restartGame = function () {
@@ -3239,10 +3292,11 @@ window.restartGame = function () {
     state.missedProblems = [];
     state.gameOver = false;
     state.timeUp = false;
+    state.warnedLowTime = false;
     clearTimerInterval();
     if (state.mode === 'timeAttack') {
         state.timeAttackReady = true;
-        state.timeLeft = 60;
+        state.timeLeft = TA_START_SECONDS;
         state.feedbackText = '';
         state.feedbackClass = '';
         render();
@@ -3341,6 +3395,7 @@ window.handleSubmit = function () {
         state.stepsRevealed = state.problem.steps.length;
         state.lastSubmitTime = Date.now();
         render();
+        announceStatus(`Correct. Score ${state.score}, streak ${state.streak}.`);
     } else {
         state.streak = 0;
         if (state.mode === 'timeAttack') {
@@ -3358,10 +3413,18 @@ window.handleSubmit = function () {
             if (fb) { fb.innerHTML = state.feedbackText; fb.className = 'feedback incorrect'; }
             return;
         }
-        let detailHtml = '';
         if (state.mode === 'ruleIdentification') {
-            detailHtml = buildTechniqueWrongDetail(state.problem);
-        } else if (state.mode !== 'quiz') {
+            const correctLabel = TECHNIQUE_ID_LABELS[state.problem.rule] || RULE_LABELS[state.problem.rule] || state.problem.rule;
+            const detailHtml = buildTechniqueWrongDetail(state.problem);
+            state.feedbackText = `The technique here is <strong>${escapeHtml(correctLabel)}</strong>.${detailHtml}`;
+            state.feedbackClass = 'incorrect';
+            state.waitingForNext = true;
+            state.lastSubmitTime = Date.now();
+            render();
+            return;
+        }
+        let detailHtml = '';
+        if (state.mode !== 'quiz') {
             detailHtml = buildWrongAnswerDetail(rawInput, state.problem);
         }
         state.feedbackText = `<span class="wrong-answer-echo">"${escapeHtml(rawInput)}"</span> is incorrect. Try again!${detailHtml}`;
@@ -3396,7 +3459,7 @@ function renderSamplePage() {
                 ${perCell} problems per technique &amp; difficulty. Refresh for a new batch.
                 <a href="${window.location.pathname}" style="color: #60a5fa;">Back to app</a>
             </p>
-            <label style="display: inline-flex; gap: 0.4rem; align-items: center; margin-bottom: 1rem; cursor: pointer;">
+            <label class="sample-toggle-label">
                 <input type="checkbox" id="sample-show-answers"> Show answers
             </label>`;
 

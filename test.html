@@ -216,6 +216,113 @@
             const p3_timerErr = state.timerError.length > 0 && document.getElementById('timer-error').textContent.includes('1 and 60');
             summary.unitTests.p3_timerError = p3_timerErr ? 'PASS' : `FAIL: err=${state.timerError}`;
             if (!p3_timerErr) recordFail('unit_p3_timer', summary.unitTests.p3_timerError);
+
+            // --- Version 1.1 Automated Mathematical & Regression Tests ---
+            // V1.1-1: Definite integral rejects + C and variables
+            const defProb8 = { correctExpr: '8', varName: 'x', isDefinite: true };
+            const defPlusC = checkIntegralAnswer('8 + C', defProb8);
+            const defMinusC = checkIntegralAnswer('8 - c', defProb8);
+            const defVar = checkIntegralAnswer('8*x', defProb8);
+            const defTolOk = checkIntegralAnswer('8.00001', defProb8);
+            const defTolBad = checkIntegralAnswer('8.05', defProb8);
+            const v11_def = !defPlusC.isCorrect && defPlusC.error === 'definite_has_c'
+                && !defMinusC.isCorrect && defMinusC.error === 'definite_has_c'
+                && !defVar.isCorrect && defVar.error === 'wrong_variable'
+                && defTolOk.isCorrect && !defTolBad.isCorrect;
+            summary.unitTests.v11_definiteValidation = v11_def ? 'PASS' : `FAIL: +C=${JSON.stringify(defPlusC)} var=${JSON.stringify(defVar)}`;
+            if (!v11_def) recordFail('unit_v11_def', summary.unitTests.v11_definiteValidation);
+
+            // V1.1-2: Indefinite rejects non-constant C (e.g. C*x) and unexpected variables
+            const indefT = { correctExpr: 't^2', varName: 't', isDefinite: false };
+            const cTimesT = checkIntegralAnswer('t^2 + C*t', indefT);
+            const wrongVar = checkIntegralAnswer('x^2 + C', indefT);
+            const syntaxErr = checkIntegralAnswer('t^2 + (', indefT);
+            const v11_vars = !cTimesT.isCorrect && cTimesT.error === 'nonconstant_c'
+                && !wrongVar.isCorrect && wrongVar.error === 'wrong_variable'
+                && !syntaxErr.isCorrect && syntaxErr.error === 'parse_error';
+            summary.unitTests.v11_constAndVars = v11_vars ? 'PASS' : `FAIL: C*t=${JSON.stringify(cTimesT)} wrongVar=${JSON.stringify(wrongVar)}`;
+            if (!v11_vars) recordFail('unit_v11_vars', summary.unitTests.v11_constAndVars);
+
+            // V1.1-3: Equivalent forms, trig, radicals, fractions, log domains
+            const equivCases = [
+                ['(1/2)*x^2 + 7', '0.5*x^2', 'x', true],
+                ['sin^2(x) + cos^2(x) + x^2', 'x^2 + 1', 'x', true],
+                ['2/3*x^(3/2) + C', '(2/3)*x^(3/2)', 'x', true],
+                ['ln|ln(x)| + C', 'log(abs(log(x)))', 'x', true],
+                ['ln(ln(x)) + C', 'log(abs(log(x)))', 'x', true],
+                ['5ln|t| + e^t + C', '5*log(abs(t)) + e^t', 't', true],
+                ['sin2x + √x + x²', 'sin(2*x) + sqrt(x) + x^2', 'x', true],
+                ['2^x/ln2', '2^x/log(2)', 'x', true],
+                ['C + x^2', 'x^2', 'x', true]
+            ];
+            let eqAllOk = true;
+            for (const [inp, corr, vn, exp] of equivCases) {
+                const r = checkIntegralAnswer(inp, { correctExpr: corr, varName: vn, isDefinite: false });
+                if (Boolean(r.isCorrect) !== exp) eqAllOk = false;
+            }
+            summary.unitTests.v11_equivAndDomains = eqAllOk ? 'PASS' : 'FAIL';
+            if (!eqAllOk) recordFail('unit_v11_equiv', 'Equivalence/domain test failed');
+
+            // V1.1-4: Seeded PRNG reproducibility
+            setSeed(12345);
+            const seqA = [generators.basic.generate('x', 'medium').tex, generators.usub.generate('t', 'hard').tex, generators.parts.generate('x', 'hard').tex];
+            setSeed(12345);
+            const seqB = [generators.basic.generate('x', 'medium').tex, generators.usub.generate('t', 'hard').tex, generators.parts.generate('x', 'hard').tex];
+            setSeed(null);
+            const v11_seed = JSON.stringify(seqA) === JSON.stringify(seqB);
+            summary.unitTests.v11_seededPrng = v11_seed ? 'PASS' : 'FAIL';
+            if (!v11_seed) recordFail('unit_v11_seed', 'Seeded PRNG mismatch');
+
+            // V1.1-5: Unfinished draft preserved on settings change + corrupted localStorage resilience
+            setMode('practice');
+            state.difficulty = 'easy';
+            nextProblem();
+            const draftProbTex = state.problem.tex;
+            state.currentInput = 'x^2 + 1';
+            setDifficulty('hard');
+            const draftPreserved = state.problem.tex === draftProbTex && state.pendingSettingsNote.length > 0;
+            safeSetItem('int_settings_v1', '{not-valid-json');
+            let loadThrew = false;
+            try { loadSettings(); } catch (e) { loadThrew = true; }
+            safeSetItem('int_settings_v1', '');
+            const v11_state = draftPreserved && !loadThrew;
+            summary.unitTests.v11_stateAndPersistence = v11_state ? 'PASS' : `FAIL: draft=${draftPreserved} threw=${loadThrew}`;
+            if (!v11_state) recordFail('unit_v11_state', summary.unitTests.v11_stateAndPersistence);
+
+            // V1.1-6: Duplicate submission guard & first-attempt / retry tracking
+            setMode('practice');
+            state.difficulty = 'easy';
+            state.rules = { basic: true, usub: false, parts: false, definite: false, combined: false };
+            nextProblem();
+            const sBefore = state.score;
+            const fBefore = state.firstAttemptCorrect;
+            document.getElementById('answer-input').value = state.problem.correctExpr + ' + C';
+            handleSubmit();
+            handleSubmit(); // duplicate submit must not award a second point
+            const noDoubleScore = state.score === sBefore + 1 && state.firstAttemptCorrect === fBefore + 1 && state.feedbackText.includes('First attempt');
+            summary.unitTests.v11_scoringAndFirstTry = noDoubleScore ? 'PASS' : `FAIL: score=${state.score} fb=${state.feedbackText}`;
+            if (!noDoubleScore) recordFail('unit_v11_scoring', summary.unitTests.v11_scoringAndFirstTry);
+
+            // V1.1-7: Targeted sign-error & constant-factor diagnosis
+            const diagSign = buildWrongAnswerDetail('-x^3/3', { expr: 'x^2', integrandTex: 'x^{2}', correctExpr: '(1/3)*x^3', varName: 'x', isDefinite: false });
+            const diagFactor = buildWrongAnswerDetail('x^3', { expr: 'x^2', integrandTex: 'x^{2}', correctExpr: '(1/3)*x^3', varName: 'x', isDefinite: false });
+            const v11_diag = diagSign.includes('Sign error') && diagFactor.includes('Constant-factor error');
+            summary.unitTests.v11_targetedDiagnosis = v11_diag ? 'PASS' : `FAIL: sign=${diagSign.includes('Sign error')} factor=${diagFactor.includes('Constant-factor error')}`;
+            if (!v11_diag) recordFail('unit_v11_diag', summary.unitTests.v11_targetedDiagnosis);
+
+            // V1.1-8: Technique ID new labels & wrong-answer wording
+            setMode('ruleIdentification');
+            const tidLabelsOk = TECHNIQUE_ID_LABELS.usub === 'U-Substitution'
+                && TECHNIQUE_ID_LABELS.parts === 'Integration by Parts'
+                && TECHNIQUE_ID_LABELS.combined === 'Combination of Techniques'
+                && TECHNIQUE_ID_LABELS.basic === 'Basic Integration Rules';
+            const wrongR = TECHNIQUE_ID_KEYS.find(k => k !== state.problem.rule);
+            selectRule(wrongR);
+            handleSubmit();
+            const tidWrongOk = state.feedbackText.includes('The technique here is') && !state.feedbackText.includes('Try again!') && state.waitingForNext === true;
+            const v11_tid = tidLabelsOk && tidWrongOk;
+            summary.unitTests.v11_techniqueIdLabels = v11_tid ? 'PASS' : `FAIL: labels=${tidLabelsOk} wrong=${tidWrongOk}`;
+            if (!v11_tid) recordFail('unit_v11_tid', summary.unitTests.v11_techniqueIdLabels);
         } catch (e) {
             summary.unitTests.bug6_noPointsAfterReveal = 'FAIL: ' + e.message;
             recordFail('unit_bug6', e.message);

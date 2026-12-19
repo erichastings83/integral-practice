@@ -1051,6 +1051,73 @@ input[type="checkbox"], input[type="radio"] {
     cursor: pointer;
 }
 
+.version-badge {
+    font-size: 0.72rem;
+    font-weight: 700;
+    vertical-align: middle;
+    padding: 0.14rem 0.45rem;
+    border-radius: 9999px;
+    background: rgba(59, 130, 246, 0.2);
+    border: 1px solid rgba(96, 165, 250, 0.45);
+    color: #93c5fd;
+    -webkit-text-fill-color: #93c5fd;
+    margin-left: 0.35rem;
+}
+
+.mode-desc,
+.timer-subdesc {
+    font-size: 0.78rem;
+    color: #b0bfd2;
+    line-height: 1.4;
+    margin-top: 0.4rem;
+}
+
+.timer-subdesc {
+    margin-top: -0.2rem;
+    margin-bottom: 0.45rem;
+}
+
+.pending-settings-note {
+    font-size: 0.78rem;
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    border-radius: 6px;
+    padding: 0.45rem 0.6rem;
+    line-height: 1.35;
+}
+
+.wrong-diagnosis {
+    margin-top: 0.5rem;
+    padding: 0.45rem 0.8rem;
+    background: rgba(245, 158, 11, 0.15);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    border-radius: 8px;
+    color: #fef08a;
+    font-size: 0.92rem;
+    font-weight: 500;
+}
+
+.kbd-hint {
+    font-size: 0.8rem;
+    color: #b0bfd2;
+    margin: -0.65rem 0 1rem;
+    text-align: center;
+}
+.kbd-hint code {
+    background: rgba(59, 130, 246, 0.18);
+    color: #bfdbfe;
+    padding: 0.05rem 0.35rem;
+    border-radius: 4px;
+    font-size: 0.78rem;
+}
+
+.quiz-none-reveal {
+    margin-top: 0.45rem;
+    font-size: 0.95rem;
+    color: #a7f3d0;
+}
+
 .ta-miss-steps {
     margin-top: 0.5rem;
     font-size: 0.88rem;

@@ -50,12 +50,24 @@ const state = {
     timerActive: false,
     timerError: '',
     ruleError: '',
+    pendingSettingsNote: '',
     problem: null,
     score: 0,
     streak: 0,
+    attemptsOnCurrent: 0,
+    firstAttemptCorrect: 0,
+    totalSolved: 0,
+    scoredCurrentProblem: false,
     highScore: getStoredInt('int_highScore', '0'),
     maxStreak: getStoredInt('int_maxStreak', '0'),
     taHighScore: getStoredInt('int_taHighScore', '0'),
+    modeHighScores: {
+        practice: getStoredInt('int_highScore', '0'),
+        quiz: getStoredInt('int_quizHighScore', '0'),
+        career: getStoredInt('int_careerHighScore', '0'),
+        timeAttack: getStoredInt('int_taHighScore', '0'),
+        ruleIdentification: getStoredInt('int_tidHighScore', '0')
+    },
     xp: getStoredInt('int_xp', '0'),
     level: getStoredInt('int_level', '1'),
     feedbackText: '',
@@ -82,6 +94,7 @@ const RULE_LABELS = {
     definite: 'Definite Integrals',
     combined: 'Combined Techniques'
 };
+const APP_VERSION = '1.1';
 const TA_START_SECONDS = 60;
 const TIME_ATTACK_BONUS = {
     'easy': 30,
@@ -91,10 +104,17 @@ const TIME_ATTACK_BONUS = {
 };
 const TECHNIQUE_ID_KEYS = ['usub', 'parts', 'combined', 'basic'];
 const TECHNIQUE_ID_LABELS = {
-    usub: 'U-Sub',
-    parts: 'IBP',
-    combined: 'Both',
-    basic: 'Neither'
+    usub: 'U-Substitution',
+    parts: 'Integration by Parts',
+    combined: 'Combination of Techniques',
+    basic: 'Basic Integration Rules'
+};
+const MODE_DESCRIPTIONS = {
+    practice: 'Untimed free play with hints, step-by-step solutions, and optional personal countdown.',
+    quiz: 'Choose from 4 expressions or "None of the above".',
+    career: 'Earn XP and level up to unlock advanced techniques and difficulties.',
+    timeAttack: `Start with ${TA_START_SECONDS}s, earn bonus time per correct answer, and review misses at the end.`,
+    ruleIdentification: 'Identify the most appropriate or efficient integration technique.'
 };
 const TECHNIQUE_EXPLANATIONS = {
     basic: 'Basic Integrals: Each term can be integrated directly using elementary antiderivative rules (constant, power, exponential, trig, or 1/x) after simple algebra.',
@@ -107,22 +127,108 @@ function getXpForLevel(lvl) {
     return lvl * 100;
 }
 
+function getActiveModeHighScore() {
+    if (state.mode === 'timeAttack') return state.taHighScore;
+    if (state.mode === 'practice') return state.highScore;
+    return (state.modeHighScores && state.modeHighScores[state.mode]) || 0;
+}
+
 function saveStats() {
-    if (state.mode === 'timeAttack' && state.score > state.taHighScore) state.taHighScore = state.score;
-    else if (state.mode !== 'timeAttack' && state.score > state.highScore) state.highScore = state.score;
+    if (state.mode === 'timeAttack') {
+        if (state.score > state.taHighScore) state.taHighScore = state.score;
+        state.modeHighScores.timeAttack = state.taHighScore;
+    } else if (state.mode === 'practice') {
+        if (state.score > state.highScore) state.highScore = state.score;
+        state.modeHighScores.practice = state.highScore;
+    } else {
+        if (state.score > (state.modeHighScores[state.mode] || 0)) {
+            state.modeHighScores[state.mode] = state.score;
+        }
+        if (state.score > state.highScore) state.highScore = state.score;
+    }
     if (state.streak > state.maxStreak) state.maxStreak = state.streak;
 
     safeSetItem('int_highScore', state.highScore);
     safeSetItem('int_taHighScore', state.taHighScore);
+    safeSetItem('int_quizHighScore', state.modeHighScores.quiz);
+    safeSetItem('int_careerHighScore', state.modeHighScores.career);
+    safeSetItem('int_tidHighScore', state.modeHighScores.ruleIdentification);
     safeSetItem('int_maxStreak', state.maxStreak);
     safeSetItem('int_xp', state.xp);
     safeSetItem('int_level', state.level);
 }
 
+const VALID_MODES = ['practice', 'quiz', 'career', 'timeAttack', 'ruleIdentification'];
+const VALID_DIFFS = ['easy', 'medium', 'hard', 'very hard'];
+const VALID_RULES = ['basic', 'usub', 'parts', 'definite', 'combined'];
+
+function saveSettings() {
+    try {
+        safeSetItem('int_settings_v1', JSON.stringify({
+            mode: state.mode,
+            difficulty: state.difficulty,
+            modeRules: state.modeRules
+        }));
+    } catch (e) {}
+}
+
+function loadSettings() {
+    try {
+        const raw = localStorage.getItem('int_settings_v1');
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return;
+        if (VALID_MODES.includes(parsed.mode)) state.mode = parsed.mode;
+        if (VALID_DIFFS.includes(parsed.difficulty)) state.difficulty = parsed.difficulty;
+        if (parsed.modeRules && typeof parsed.modeRules === 'object') {
+            for (const m of VALID_MODES) {
+                const mr = parsed.modeRules[m];
+                if (mr && typeof mr === 'object') {
+                    const cleaned = {};
+                    for (const r of VALID_RULES) {
+                        cleaned[r] = typeof mr[r] === 'boolean' ? mr[r] : state.modeRules[m][r];
+                    }
+                    if (m === 'ruleIdentification') cleaned.definite = false;
+                    if (m === 'career') {
+                        for (const r of VALID_RULES) {
+                            if (state.level < (RULE_REQS[r] || 1)) cleaned[r] = false;
+                        }
+                    }
+                    if (!Object.values(cleaned).some(Boolean)) cleaned.basic = true;
+                    state.modeRules[m] = cleaned;
+                }
+            }
+        }
+        state.rules = { ...state.modeRules[state.mode] };
+        if (state.mode === 'career') {
+            const diffReqs = { easy: 1, medium: 3, hard: 5, 'very hard': 8 };
+            if (state.level < (diffReqs[state.difficulty] || 1)) state.difficulty = 'easy';
+        }
+    } catch (e) {
+        // Ignore corrupted saved settings and keep safe defaults
+    }
+}
+
 let timerIntervalId = null;
 
+// Seedable PRNG (Mulberry32) for reproducible problem generation in tests/debugging
+let prngFn = Math.random;
+window.setSeed = function (seed) {
+    if (seed === null || seed === undefined) {
+        prngFn = Math.random;
+        return;
+    }
+    let a = (Number(seed) >>> 0) || 1;
+    prngFn = function () {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+};
+
 // Math & Fraction Utilities
-const rnd = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+const rnd = (min, max) => Math.floor(prngFn() * (max - min + 1)) + min;
 const rnz = (min, max) => {
     let v = rnd(min, max);
     let attempts = 0;
@@ -1867,7 +1973,8 @@ const generators = {
                 const steps = [
                     `Start with U-Substitution: let $ w = \\sqrt{${v}} $, so $ ${v} = w^{2} $ and $ d${v} = 2w\\,dw $.`,
                     `Replace $ \\sqrt{${v}} $ and $ d${v} $: $ \\int ${a}e^{w} \\cdot (2w\\,dw) = \\int ${2 * a}w e^{w}\\,dw $.`,
-                    `Apply Integration by Parts: $ ${2 * a}(w - 1)e^{w} + C $.`,
+                    `Apply Integration by Parts ($ \\int u\\,dv = uv - \\int v\\,du $):${ibpTable(`${2 * a}w`, `${2 * a}\\,dw`, `e^{w}\\,dw`, `e^{w}`)}`,
+                    `Evaluate: $ ${2 * a}we^{w} - \\int ${2 * a}e^{w}\\,dw = ${2 * a}we^{w} - ${2 * a}e^{w} + C $.`,
                     `Substitute back $ w = \\sqrt{${v}} $`,
                     `Final Answer: $ ${antiTex} $`
                 ];
@@ -1891,7 +1998,8 @@ const generators = {
                 const steps = [
                     `Start with U-Substitution: let $ w = \\sqrt{${v}} $, so $ ${v} = w^{2} $ and $ d${v} = 2w\\,dw $.`,
                     `Replace $ \\sqrt{${v}} $ and $ d${v} $: $ \\int ${a}\\${isSin ? 'sin' : 'cos'}(w) \\cdot (2w\\,dw) = \\int ${2 * a}w\\${isSin ? 'sin' : 'cos'}(w)\\,dw $.`,
-                    `Apply Integration by Parts and substitute back $ w = \\sqrt{${v}} $.`,
+                    `Apply Integration by Parts ($ \\int u\\,dv = uv - \\int v\\,du $):${ibpTable(`${2 * a}w`, `${2 * a}\\,dw`, `\\${isSin ? 'sin' : 'cos'}(w)\\,dw`, `${isSin ? '-' : ''}\\${f1}(w)`)}`,
+                    `Evaluate $ uv - \\int v\\,du $ and integrate the remaining $ \\${f1}(w) $ term, then substitute back $ w = \\sqrt{${v}} $.`,
                     `Final Answer: $ ${antiTex} $`
                 ];
                 return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
@@ -1908,9 +2016,10 @@ const generators = {
                     fmtTermTex(frac(2 * m), `e^{${v}^{2}}`)
                 ]) + ' + C';
                 const steps = [
-                    `Let $ w = ${v}^{2} $, so $ dw = 2${v}\\,d${v} $.`,
+                    `Start with U-Substitution: let $ w = ${v}^{2} $, so $ dw = 2${v}\\,d${v} $.`,
                     `Solve for $ d${v} $: $ d${v} = \\frac{dw}{2${v}} $. Substitute: $ \\int ${2 * m}${v}^{5} e^{w} \\cdot \\frac{dw}{2${v}} = \\int ${m}${v}^{4} e^{w}\\,dw = \\int ${m}w^{2} e^{w}\\,dw $ (since $ ${v}^{4} = w^{2} $).`,
-                    `Apply Integration by Parts twice: $ ${m}(w^{2} - 2w + 2)e^{w} + C $.`,
+                    `Apply Integration by Parts (Round 1):${ibpTable(`${m}w^{2}`, `${2 * m}w\\,dw`, `e^{w}\\,dw`, `e^{w}`)}Gives $ ${m}w^{2}e^{w} - \\int ${2 * m}we^{w}\\,dw $.`,
+                    `Apply Integration by Parts (Round 2):${ibpTable(`${2 * m}w`, `${2 * m}\\,dw`, `e^{w}\\,dw`, `e^{w}`)}Combining gives $ ${m}(w^{2} - 2w + 2)e^{w} + C $.`,
                     `Substitute back $ w = ${v}^{2} $`,
                     `Final Answer: $ ${antiTex} $`
                 ];
@@ -1929,9 +2038,9 @@ const generators = {
                     fmtTermTex(frac(-m), `(${wTex})`)
                 ]) + ' + C';
                 const steps = [
-                    `Let $ w = ${wTex} $, so $ dw = 2${v}\\,d${v} $.`,
+                    `Start with U-Substitution: let $ w = ${wTex} $, so $ dw = 2${v}\\,d${v} $.`,
                     `Solve for $ d${v} $: $ d${v} = \\frac{dw}{2${v}} $. Substitute: $ \\int ${2 * m}${v}\\ln(w) \\cdot \\frac{dw}{2${v}} = \\int ${m}\\ln(w)\\,dw $.`,
-                    `Apply Integration by Parts: $ ${m}w\\ln(w) - ${m}w + C $.`,
+                    `Apply Integration by Parts:${ibpTable(`\\ln(w)`, `\\frac{1}{w}\\,dw`, `${m}\\,dw`, `${m}w`)}Gives $ ${m}w\\ln(w) - \\int ${m}\\,dw = ${m}w\\ln(w) - ${m}w + C $.`,
                     `Substitute back $ w = ${wTex} $`,
                     `Final Answer: $ ${antiTex} $`
                 ];
@@ -1954,9 +2063,13 @@ const generators = {
                     fmtTermTex(C1, `${v}\\${f1}(${wTex})`),
                     fmtTermTex(C2, `\\${f2}(${wTex})`)
                 ]) + ' + C';
+                const uTex = joinSignedTerms([fmtTermTex(frac(a), v)]);
+                const duTex = `${a === 1 ? '' : (a === -1 ? '-' : a)}\\,d${v}`;
+                const vTex = joinSignedTerms([fmtTermTex(frac(isSin ? -1 : 1, k), `\\${f1}(${wTex})`)]);
                 const steps = [
-                    `Use Integration by Parts with $ u = ${a === 1 ? v : `${a}${v}`} $ and $ dv = \\${isSin ? 'sin' : 'cos'}(${wTex})\\,d${v} $ (using U-Substitution for $ v $).`,
-                    `Apply $ uv - \\int v\\,du $ and use U-Substitution once more for the remaining integral.`,
+                    `Use Integration by Parts (with U-Substitution $ w = ${wTex} $, $ dw = ${k}\\,d${v} $ to integrate $ dv $):${ibpTable(uTex, duTex, `\\${isSin ? 'sin' : 'cos'}(${wTex})\\,d${v}`, vTex)}`,
+                    `Substitute into $ uv - \\int v\\,du $: $ ${joinSignedTerms([fmtTermTex(C1, `${v}\\${f1}(${wTex})`)])} - \\int ${joinSignedTerms([fmtTermTex(C1, `\\${f1}(${wTex})`)])}\\,d${v} $.`,
+                    `Use the same U-Substitution $ w = ${wTex} $ to integrate the remaining $ \\${f1}(${wTex}) $ term (dividing by $ ${k} $ again).`,
                     `Final Answer: $ ${antiTex} $`
                 ];
                 return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'] };
@@ -1979,9 +2092,10 @@ const generators = {
                     fmtTermTex(C3, `\\${f1}(${v}^{2})`)
                 ]) + ' + C';
                 const steps = [
-                    `Let $ w = ${v}^{2} $, so $ dw = 2${v}\\,d${v} $.`,
+                    `Start with U-Substitution: let $ w = ${v}^{2} $, so $ dw = 2${v}\\,d${v} $.`,
                     `Solve for $ d${v} $: $ d${v} = \\frac{dw}{2${v}} $. Substitute: $ \\int ${2 * m}${v}^{5}\\${isSin ? 'sin' : 'cos'}(w) \\cdot \\frac{dw}{2${v}} = \\int ${m}w^{2}\\${isSin ? 'sin' : 'cos'}(w)\\,dw $ (since $ ${v}^{4} = w^{2} $).`,
-                    `Apply Integration by Parts twice and substitute back $ w = ${v}^{2} $.`,
+                    `Apply Integration by Parts (Round 1):${ibpTable(`${m}w^{2}`, `${2 * m}w\\,dw`, `\\${isSin ? 'sin' : 'cos'}(w)\\,dw`, `${isSin ? '-' : ''}\\${f1}(w)`)}`,
+                    `Apply Integration by Parts a second time on the resulting $ w\\${f1}(w) $ integral, then substitute back $ w = ${v}^{2} $.`,
                     `Final Answer: $ ${antiTex} $`
                 ];
                 return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
@@ -2002,8 +2116,18 @@ const generators = {
                 fmtTermTex(C2, `${v} e^{${wTex}}`),
                 fmtTermTex(C3, `e^{${wTex}}`)
             ]) + ' + C';
+            const u1Tex = joinSignedTerms([fmtTermTex(frac(a), `${v}^{2}`)]);
+            const du1Tex = `${joinSignedTerms([fmtTermTex(frac(2 * a), v)])}\\,d${v}`;
+            const v1Tex = joinSignedTerms([fmtTermTex(frac(1, k), `e^{${wTex}}`)]);
+            const r1Coeff = frac(2 * a, k);
+            const u2Tex = joinSignedTerms([fmtTermTex(r1Coeff, v)]);
+            const du2Tex = `${joinSignedTerms([fmtTermTex(r1Coeff, '')])}\\,d${v}`;
             const steps = [
-                `Apply Integration by Parts twice with $ u = ${a === 1 ? '' : a}${v}^{2} $ and $ dv = e^{${wTex}}\\,d${v} $ (using U-Substitution $ w = ${wTex} $ for each $ dv $ step).`,
+                `Apply Integration by Parts twice, using U-Substitution $ w = ${wTex} $ ($ dw = ${k}\\,d${v} $) each time $ e^{${wTex}} $ is integrated.`,
+                `Round 1 setup:${ibpTable(u1Tex, du1Tex, `e^{${wTex}}\\,d${v}`, v1Tex)}`,
+                `After Round 1: $ ${joinSignedTerms([fmtTermTex(C1, `${v}^{2} e^{${wTex}}`)])} - \\int ${u2Tex} e^{${wTex}}\\,d${v} $.`,
+                `Round 2 setup:${ibpTable(u2Tex, du2Tex, `e^{${wTex}}\\,d${v}`, v1Tex)}`,
+                `Combine Round 2 into Round 1 and integrate the final $ e^{${wTex}} $ term.`,
                 `Final Answer: $ ${antiTex} $`
             ];
             return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, rules: ['combined'], challengeTag, shape: pat };
@@ -2453,23 +2577,88 @@ function buildTieredHints(rule, steps, isDefinite, correctTex = '') {
     return hints;
 }
 
+function diagnoseNumericError(userNorm, prob) {
+    if (!prob || prob.isDefinite || typeof math === 'undefined') return '';
+    try {
+        const uCode = math.compile(userNorm);
+        const cCode = math.compile(prob.correctExpr);
+        const pts = [0.6, 1.3, 2.1, 2.9, 3.7];
+
+        // 1. Check exact sign flip: uVal + cVal is constant across all test points
+        const sums = [];
+        let maxScale = 1;
+        for (const pt of pts) {
+            try {
+                const uV = uCode.evaluate({ [prob.varName]: pt });
+                const cV = cCode.evaluate({ [prob.varName]: pt });
+                if (typeof uV === 'number' && isFinite(uV) && typeof cV === 'number' && isFinite(cV)) {
+                    maxScale = Math.max(maxScale, abs(cV));
+                    sums.push(uV + cV);
+                }
+            } catch (e) {}
+        }
+        if (sums.length >= 4) {
+            const base = sums[0];
+            if (sums.every(v => abs(v - base) <= 1e-4 * maxScale)) {
+                return '<div class="wrong-diagnosis"><strong>Sign error:</strong> your answer is the negative of the antiderivative &mdash; check your signs.</div>';
+            }
+        }
+
+        // 2. Check constant-factor error: d/dx(yours) / integrand is a constant k != 1 across all test points
+        const fCode = math.compile(prob.expr);
+        const h = 1e-5;
+        const ratios = [];
+        for (const pt of pts) {
+            try {
+                const fV = fCode.evaluate({ [prob.varName]: pt });
+                const uP = uCode.evaluate({ [prob.varName]: pt + h });
+                const uM = uCode.evaluate({ [prob.varName]: pt - h });
+                if (typeof fV === 'number' && isFinite(fV) && abs(fV) > 1e-4 && typeof uP === 'number' && typeof uM === 'number' && isFinite(uP) && isFinite(uM)) {
+                    const dU = (uP - uM) / (2 * h);
+                    if (isFinite(dU)) ratios.push(dU / fV);
+                }
+            } catch (e) {}
+        }
+        if (ratios.length >= 4) {
+            const r0 = ratios[0];
+            if (isFinite(r0) && abs(r0) > 1e-3 && abs(r0 - 1) > 1e-2 && abs(r0 + 1) > 1e-2 && ratios.every(r => abs(r - r0) <= 1e-2 * Math.max(1, abs(r0)))) {
+                const nice = Math.abs(r0 - Math.round(r0)) < 0.02
+                    ? `${Math.round(r0)}`
+                    : (Math.abs(1 / r0 - Math.round(1 / r0)) < 0.02 ? `1/${Math.round(1 / r0)}` : r0.toFixed(2));
+                return `<div class="wrong-diagnosis"><strong>Constant-factor error:</strong> your derivative is off by a constant factor of <code>${nice}</code> &mdash; check your chain-rule or power-rule divisor.</div>`;
+            }
+        }
+    } catch (e) {}
+    return '';
+}
+
 function buildWrongAnswerDetail(rawInput, prob) {
     if (!prob) return '';
     if (prob.isDefinite) {
         const fba = typeof katex !== 'undefined' ? katex.renderToString('F(b) - F(a)', { throwOnError: false }) : 'F(b) - F(a)';
-        return `<div class="wrong-detail">Tip: Check your signs and verify you evaluated upper limit minus lower limit (${fba}).</div>`;
+        let diag = '';
+        try {
+            const uNorm = normalizeIntegralInput(rawInput, { isDefinite: true });
+            const uVal = math.compile(uNorm).evaluate({});
+            const cVal = math.compile(prob.correctExpr).evaluate({});
+            if (typeof uVal === 'number' && typeof cVal === 'number' && isFinite(uVal) && isFinite(cVal) && abs(cVal) > 1e-5 && abs(uVal + cVal) <= 1e-4 * Math.max(1, abs(cVal))) {
+                diag = `<div class="wrong-diagnosis"><strong>Sign error:</strong> your value has the opposite sign (check that you computed ${fba}, not F(a) &minus; F(b)).</div>`;
+            }
+        } catch (e) {}
+        return `${diag}<div class="wrong-detail">Tip: Check your signs and verify you evaluated upper limit minus lower limit (${fba}).</div>`;
     }
     if (typeof math === 'undefined' || typeof katex === 'undefined' || !prob.integrandTex) return '';
     try {
-        let userNorm = normalizeIntegralInput(rawInput);
+        let userNorm = normalizeIntegralInput(rawInput, { isDefinite: false });
         if (!userNorm) return '';
+        const diag = diagnoseNumericError(userNorm, prob);
         // Simplify log(abs(u)) -> log(u) only for readable symbolic differentiation
         userNorm = userNorm.replace(/log\s*\(\s*abs\s*\(([^()]+)\)\s*\)/g, 'log($1)');
         const derivNode = math.simplify(math.derivative(userNorm, prob.varName));
         const derivTex = derivNode.toTex({ parenthesis: 'auto' });
         const dHtml = katex.renderToString(`\\frac{d}{d${prob.varName}}\\text{(yours)} = ${derivTex}`, { throwOnError: false });
         const tHtml = katex.renderToString(`\\text{Target integrand} = ${prob.integrandTex}`, { throwOnError: false });
-        return `<div class="wrong-detail deriv-compare"><div>${dHtml}</div><div>${tHtml}</div></div>`;
+        return `${diag}<div class="wrong-detail deriv-compare"><div>${dHtml}</div><div>${tHtml}</div></div>`;
     } catch (e) {
         return '';
     }
@@ -2483,32 +2672,32 @@ function buildTechniqueWrongDetail(prob) {
     if (prob.rule === 'usub') {
         const uM = s0.match(/Let \$ (u = [^$]+) \$, so \$ (du = [^$]+) \$/);
         if (uM) {
-            msg = `Look at this integral: the inside, $ ${uM[1].replace(/^u\s*=\s*/, '')} $, has a derivative ($ ${uM[2]} $) that matches a factor outside (up to a constant) — so <strong>U-Sub</strong> works.`;
+            msg = `Look at this integral: the inside, $ ${uM[1].replace(/^u\s*=\s*/, '')} $, has a derivative ($ ${uM[2]} $) that matches a factor outside (up to a constant) — so <strong>U-Substitution</strong> works.`;
         } else {
-            msg = `Look for a composite inner expression in this integral whose derivative appears as a factor (up to a constant) — so <strong>U-Sub</strong> works.`;
+            msg = `Look for a composite inner expression in this integral whose derivative appears as a factor (up to a constant) — so <strong>U-Substitution</strong> works.`;
         }
     } else if (prob.rule === 'parts') {
         const uM = allSteps.match(/u =<\/span> \$ ([^$]+) \$/);
         const dvM = allSteps.match(/dv =<\/span> \$ ([^$]+) \$/);
         const isLoneLogOrInv = uM && dvM && /\\(?:ln|arcsin|arctan)/.test(uM[1]) && !new RegExp(`(^|[^a-z\\\\])${prob.varName}(?![a-z])`).test(dvM[1].replace(/\\,d[a-z]\b/, ''));
         if (isLoneLogOrInv) {
-            msg = `A logarithm (or inverse trig function) has no elementary antiderivative, so use <strong>IBP</strong> with $ u = ${uM[1]} $ and $ dv = ${dvM[1]} $.`;
+            msg = `A logarithm (or inverse trig function) has no elementary antiderivative, so use <strong>Integration by Parts</strong> with $ u = ${uM[1]} $ and $ dv = ${dvM[1]} $.`;
         } else if (uM && dvM) {
-            msg = `This integral is a product of two distinct families where setting $ u = ${uM[1]} $ and $ dv = ${dvM[1]} $ simplifies it under $ \\int u\\,dv = uv - \\int v\\,du $ — so <strong>IBP</strong> fits.`;
+            msg = `This integral is a product of two distinct families where setting $ u = ${uM[1]} $ and $ dv = ${dvM[1]} $ simplifies it under $ \\int u\\,dv = uv - \\int v\\,du $ — so <strong>Integration by Parts</strong> fits.`;
         } else {
-            msg = `This integral is a product of two distinct function families (or a lone logarithm) that U-Sub does not cancel — so <strong>IBP</strong> fits.`;
+            msg = `This integral is a product of two distinct function families (or a lone logarithm) that U-Substitution does not cancel — so <strong>Integration by Parts</strong> fits.`;
         }
     } else if (prob.rule === 'combined') {
         if (/split into/i.test(s0)) {
-            msg = `This integral splits into separate terms where one term needs <strong>IBP</strong> and another needs <strong>U-Sub</strong> — so <strong>Both</strong> techniques are required.`;
+            msg = `This integral splits into separate terms where one term needs <strong>Integration by Parts</strong> and another needs <strong>U-Substitution</strong> — so <strong>Combination of Techniques</strong> fits.`;
         } else {
             const wM = s0.match(/\$ (w = [^$]+) \$/);
             msg = wM
-                ? `Start with <strong>U-Sub</strong> ($ ${wM[1]} $) to simplify the inner function, and the resulting integral still needs <strong>IBP</strong> — so <strong>Both</strong> are required.`
-                : `This integral requires <strong>Both</strong> U-Substitution and Integration by Parts together.`;
+                ? `Start with <strong>U-Substitution</strong> ($ ${wM[1]} $) to simplify the inner function, and the resulting integral still needs <strong>Integration by Parts</strong> — so <strong>Combination of Techniques</strong> fits.`
+                : `This integral requires a <strong>Combination of Techniques</strong> (U-Substitution and Integration by Parts together).`;
         }
     } else {
-        msg = `Each term in this integral can be integrated directly term-by-term with basic antiderivative rules (power, $ 1/${prob.varName} $, $ e^{${prob.varName}} $, or $ \\sin/\\cos $) — so <strong>Neither</strong> U-Sub nor IBP is needed.`;
+        msg = `Each term in this integral can be integrated directly term-by-term with elementary antiderivative rules (power, $ 1/${prob.varName} $, $ e^{${prob.varName}} $, or $ \\sin/\\cos $) — so <strong>Basic Integration Rules</strong> is the most efficient choice.`;
     }
     return `<div class="wrong-detail">${renderInlineMath(msg)}</div>`;
 }
@@ -2550,7 +2739,7 @@ function generateProblem(retries = 12) {
     }
 
     const promptText = state.mode === 'ruleIdentification'
-        ? 'Which integration technique fits this integral?'
+        ? 'Which integration technique is most appropriate or efficient for this integral?'
         : '';
     const cleanIntegrandTex = cleanTex(simplifyLatexFractions(gen.tex));
     const displayTex = gen.isDefinite
@@ -2606,11 +2795,14 @@ function expandFnPowers(str) {
     return out;
 }
 
-function normalizeIntegralInput(s) {
+function normalizeIntegralInput(s, opts = {}) {
     if (!s) return '';
     let str = s.trim();
-    // Strip trailing arbitrary constant term (+ C, - C, + c, + C1, + c_1, etc.)
-    str = str.replace(/\s*[+-]\s*c(?:_?\d+)?\s*$/i, '');
+    // Only strip leading/trailing standalone arbitrary constant (+ C, - C, C + ..., + C1) for indefinite integrals
+    if (!opts.isDefinite) {
+        str = str.replace(/\s*[+-]\s*c(?:_?\d+)?\s*$/i, '');
+        str = str.replace(/^[+-]?\s*c(?:_?\d+)?\s*\+\s*/i, '');
+    }
     // Map Unicode superscripts (², ³, ⁴, ⁻², etc.) to ^n
     const supMap = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-' };
     str = str.replace(/[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, m => {
@@ -2667,19 +2859,53 @@ function normalizeIntegralInput(s) {
     return str;
 }
 
+function collectFreeSymbols(node) {
+    const syms = new Set();
+    const CONSTANTS = new Set(['e', 'pi', 'i', 'Infinity', 'NaN']);
+    node.traverse((n, path, parent) => {
+        if (n.isSymbolNode) {
+            if (parent && parent.isFunctionNode && path === 'fn') return;
+            if (!CONSTANTS.has(n.name)) syms.add(n.name);
+        }
+    });
+    return [...syms];
+}
+
 function checkIntegralAnswer(userRaw, prob) {
-    const userNorm = normalizeIntegralInput(userRaw);
+    const rawTrim = (userRaw || '').trim();
+    if (!rawTrim) return { isCorrect: false, error: 'parse_error' };
+
+    const isDefinite = !!(prob && prob.isDefinite);
+    const userNorm = normalizeIntegralInput(rawTrim, { isDefinite });
     if (!userNorm) return { isCorrect: false, error: 'parse_error' };
 
-    let userCode, correctCode;
+    let parsedNode, userCode, correctCode;
     try {
-        userCode = math.compile(userNorm);
+        parsedNode = math.parse(userNorm);
+        userCode = parsedNode.compile();
         correctCode = math.compile(prob.correctExpr);
     } catch (e) {
         return { isCorrect: false, error: 'parse_error' };
     }
 
-    if (prob.isDefinite) {
+    const freeSyms = collectFreeSymbols(parsedNode);
+    const hasConstC = freeSyms.some(sym => /^c(?:_?\d+)?$/i.test(sym));
+
+    if (isDefinite) {
+        if (hasConstC) {
+            return {
+                isCorrect: false,
+                error: 'definite_has_c',
+                message: 'Definite integrals evaluate to a numerical value and do not include an arbitrary constant (+ C).'
+            };
+        }
+        if (freeSyms.length > 0) {
+            return {
+                isCorrect: false,
+                error: 'wrong_variable',
+                message: `Definite integrals evaluate to a number — remove the variable "${freeSyms[0]}" by substituting the bounds.`
+            };
+        }
         try {
             const uVal = userCode.evaluate({});
             const cVal = correctCode.evaluate({});
@@ -2687,12 +2913,33 @@ function checkIntegralAnswer(userRaw, prob) {
             const tol = 1e-5 * Math.max(1, abs(cVal));
             return { isCorrect: abs(uVal - cVal) <= tol };
         } catch (e) {
-            return { isCorrect: false, error: 'parse_error' };
+            return { isCorrect: false, error: 'eval_error' };
         }
     }
 
+    // Indefinite integral: reject non-constant C (e.g. C*x or C inside a function)
+    if (hasConstC) {
+        return {
+            isCorrect: false,
+            error: 'nonconstant_c',
+            message: 'The constant of integration C must be an added constant (such as + C), not multiplied by or dependent on the variable.'
+        };
+    }
+
+    // Reject unexpected variables (e.g. typing x when integrating with respect to t)
+    const unexpectedVars = freeSyms.filter(sym => sym !== prob.varName);
+    if (unexpectedVars.length > 0) {
+        return {
+            isCorrect: false,
+            error: 'wrong_variable',
+            wrongVar: unexpectedVars[0],
+            expectedVar: prob.varName,
+            message: `Check your variable of integration: this integral is in terms of "${prob.varName}", not "${unexpectedVars[0]}".`
+        };
+    }
+
     // For indefinite integrals, F_user(x) - F_correct(x) must be constant across test points!
-    const testPoints = [0.4, 1.2, 1.7, 2.3, 2.9, 3.6, 4.3];
+    const testPoints = [0.4, 1.2, 1.7, 2.3, 2.9, 3.6, 4.3, 5.1];
     const diffs = [];
     let maxCorrectScale = 1;
     for (const pt of testPoints) {
@@ -2732,9 +2979,10 @@ window.updateLivePreview = function () {
         return;
     }
     try {
-        let norm = normalizeIntegralInput(raw);
+        const isDef = !!(state.problem && state.problem.isDefinite);
+        let norm = normalizeIntegralInput(raw, { isDefinite: isDef });
         if (!norm) { prev.innerHTML = ''; prev.classList.remove('visible'); return; }
-        const hasC = /[+\-]\s*c\s*$/i.test(raw);
+        const hasC = !isDef && (/[+\-]\s*c(?:_?\d+)?\s*$/i.test(raw) || /^[+-]?\s*c(?:_?\d+)?\s*\+/i.test(raw));
         const node = math.parse(norm);
         const tex = node.toTex({ parenthesis: 'auto' }) + (hasC ? ' + C' : '');
         prev.innerHTML = `<span class="live-preview-label">Preview:</span> ${katex.renderToString(tex, { throwOnError: false })}`;
@@ -2772,18 +3020,19 @@ function render() {
         <div id="sr-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>
         <div class="header header-compact">
             <div class="header-title-row">
-                <h1>Integral Practice</h1>
+                <h1>Integral Practice <span class="version-badge">v${APP_VERSION}</span></h1>
                 <p>Master your calculus skills</p>
             </div>
             <div class="header-stats-row">
                 <div class="score-board">
                     <div>Score: <span class="stats-value">${state.score}</span></div>
                     <div>Streak: <span class="stats-value">${state.streak}</span></div>
+                    ${state.totalSolved > 0 ? `<div>1st-Try: <span class="stats-value">${state.firstAttemptCorrect}/${state.totalSolved}</span></div>` : ''}
                     ${state.timerActive ? `<div>Time: <span class="stats-value" id="timer-display" style="color: ${state.timeLeft <= 10 ? '#ef4444' : ''}">${Math.floor(state.timeLeft / 60)}:${(state.timeLeft % 60).toString().padStart(2, '0')}</span></div>` : ''}
                 </div>
                 <div class="stats-board">
-                    <div>High Score: <span>${state.highScore}</span></div>
-                    ${state.mode === 'timeAttack' ? `<div>Timed Mode Best: <span>${state.taHighScore}</span></div>` : ''}
+                    <div>Mode Best: <span>${getActiveModeHighScore()}</span></div>
+                    <div>Overall Best: <span>${state.highScore}</span></div>
                     <div>Max Streak: <span>${state.maxStreak}</span></div>
                 </div>
             </div>
@@ -2823,6 +3072,7 @@ function render() {
                             Technique ID
                         </label>
                     </div>
+                    <p class="mode-desc">${escapeHtml(MODE_DESCRIPTIONS[state.mode] || '')}</p>
                 </div>
                 <div class="options-section">
                     <h3>Topics</h3>
@@ -2859,14 +3109,17 @@ function render() {
                 ${state.mode === 'practice' ? `
                 <div class="options-section">
                     <h3>Practice Timer</h3>
+                    <p class="timer-subdesc">Optional personal countdown during untimed Practice.</p>
                     <div class="timer-controls">
-                        <input type="number" id="timer-input" min="1" max="60" placeholder="1-60m" value="${state.practiceTimeLimit || ''}">
+                        <label for="timer-input" class="sr-only">Practice timer duration in minutes (1 to 60)</label>
+                        <input type="number" id="timer-input" aria-label="Practice timer minutes" min="1" max="60" placeholder="1-60m" value="${state.practiceTimeLimit || ''}">
                         <button class="btn btn-secondary btn-sm" onclick="startTimer()">Start</button>
                         ${state.timerActive ? `<button class="btn btn-ghost-danger btn-sm" onclick="stopTimer()">Stop</button>` : ''}
                     </div>
                     ${state.timerError ? `<div id="timer-error" class="timer-error">${escapeHtml(state.timerError)}</div>` : '<div id="timer-error" class="timer-error"></div>'}
                 </div>
                 ` : ''}
+                ${state.pendingSettingsNote ? `<div class="pending-settings-note" role="status">${escapeHtml(state.pendingSettingsNote)}</div>` : ''}
             </div>
         </aside>
 
@@ -2926,10 +3179,11 @@ function render() {
                 </div>
                 ` : ''}
                 <div class="input-group" style="display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap;">
-                    ${TECHNIQUE_ID_KEYS.map(r => `
+                    ${TECHNIQUE_ID_KEYS.map((r, i) => `
                     <button type="button" class="btn ${state.selectedRule === r ? 'selected' : ''}" onclick="selectRule('${r}')" aria-pressed="${state.selectedRule === r ? 'true' : 'false'}" style="background: ${state.selectedRule === r ? '#2563eb' : '#1e293b'}; border: 2px solid ${state.selectedRule === r ? '#3b82f6' : '#334155'};" ${state.waitingForNext ? 'disabled' : ''}>${TECHNIQUE_ID_LABELS[r]}</button>
                     `).join('')}
                 </div>
+                <p class="kbd-hint">Tip: press <code>1</code>&ndash;<code>4</code> to choose a technique, then <code>Enter</code> to check.</p>
                 ` : state.mode === 'quiz' ? `
                 ${state.waitingForNext ? `
                 <div class="submitted-answer-preview">
@@ -2962,6 +3216,7 @@ function render() {
                         </button>`;
     }).join('') : ''}
                 </div>
+                <p class="kbd-hint">Tip: press <code>A</code>&ndash;<code>E</code> (or <code>1</code>&ndash;<code>5</code>) to choose, then <code>Enter</code> to check.</p>
                 ` : `
                 <div class="input-group">
                     ${state.waitingForNext ? `
@@ -2970,9 +3225,11 @@ function render() {
                         <code class="preview-text">${escapeHtml(state.currentInput)}</code>
                     </div>
                     ` : ''}
+                    <label for="answer-input" class="sr-only">Your integral answer</label>
                     <input type="text"
                            id="answer-input"
-                           placeholder="${state.problem && state.problem.isDefinite ? 'e.g. 12 or e - 1' : 'e.g. 2x^3 + ln|x| + C'}"
+                           aria-label="Your integral answer"
+                           placeholder="${state.problem && state.problem.isDefinite ? 'e.g. 12 or e - 1' : `e.g. 2${(state.problem && state.problem.varName) || 'x'}^3 + ln|${(state.problem && state.problem.varName) || 'x'}| + C`}"
                            autocomplete="off"
                            autocapitalize="off"
                            autocorrect="off"
@@ -3134,7 +3391,10 @@ window.startTimer = function () {
 
 window.nextProblem = function () {
     state.waitingForNext = false;
+    state.scoredCurrentProblem = false;
+    state.attemptsOnCurrent = 0;
     state.solutionRevealed = false;
+    state.pendingSettingsNote = '';
     state.hintsRevealed = 0;
     state.prevHintsRevealed = 0;
     state.focusPending = true;
@@ -3177,8 +3437,18 @@ window.toggleRule = function (rule) {
         return;
     }
     state.modeRules[state.mode] = { ...state.rules };
-    if (state.problem && !state.rules[state.problem.rule]) nextProblem();
-    else render();
+    saveSettings();
+    const hasDraft = !state.waitingForNext && !state.gameOver && state.currentInput && state.currentInput.trim().length > 0 && state.mode !== 'quiz' && state.mode !== 'ruleIdentification';
+    if (state.problem && !state.rules[state.problem.rule]) {
+        if (hasDraft) {
+            state.pendingSettingsNote = 'Topic change saved — it will apply to the next problem so your current answer is not lost.';
+            render();
+        } else {
+            nextProblem();
+        }
+    } else {
+        render();
+    }
 };
 
 window.selectRule = function (rule) {
@@ -3195,6 +3465,13 @@ window.selectQuizOption = function (optId) {
 
 window.setDifficulty = function (diff) {
     state.difficulty = diff;
+    saveSettings();
+    const hasDraft = !state.waitingForNext && !state.gameOver && state.currentInput && state.currentInput.trim().length > 0 && state.mode !== 'quiz' && state.mode !== 'ruleIdentification';
+    if (hasDraft) {
+        state.pendingSettingsNote = `Difficulty set to ${diff.charAt(0).toUpperCase() + diff.slice(1)} — it will apply to the next problem so your current answer is not lost.`;
+        render();
+        return;
+    }
     nextProblem();
 };
 
@@ -3228,6 +3505,8 @@ window.setMode = function (mode) {
     if (!Object.values(state.rules).some(v => v)) state.rules.basic = true;
     state.modeRules[mode] = { ...state.rules };
     state.timerError = '';
+    state.pendingSettingsNote = '';
+    saveSettings();
     clearTimerInterval();
     restartGame();
 };
@@ -3260,6 +3539,8 @@ window.startTimeAttack = function () {
     state.score = 0;
     state.streak = 0;
     state.roundMaxStreak = 0;
+    state.firstAttemptCorrect = 0;
+    state.totalSolved = 0;
     state.missedProblems = [];
     state.gameOver = false;
     state.timeUp = false;
@@ -3287,6 +3568,8 @@ window.restartGame = function () {
     state.score = 0;
     state.streak = 0;
     state.roundMaxStreak = 0;
+    state.firstAttemptCorrect = 0;
+    state.totalSolved = 0;
     state.missedProblems = [];
     state.gameOver = false;
     state.timeUp = false;
@@ -3305,10 +3588,11 @@ window.restartGame = function () {
 };
 
 window.handleSubmit = function () {
-    if (state.waitingForNext || state.gameOver || !state.problem) return;
+    if (state.waitingForNext || state.scoredCurrentProblem || state.gameOver || !state.problem) return;
 
     let isCorrect = false;
     let rawInput = '';
+    let checkRes = null;
 
     if (state.mode === 'ruleIdentification') {
         if (!state.selectedRule) return;
@@ -3317,7 +3601,7 @@ window.handleSubmit = function () {
         isCorrect = (state.problem.rules || [state.problem.rule]).includes(state.selectedRule);
     } else if (state.mode === 'quiz') {
         if (!state.selectedQuizOption) {
-            state.feedbackText = 'Please select an option (A, B, C, D, or E) first.';
+            state.feedbackText = '✗ Please select an option (A, B, C, D, or E) first.';
             state.feedbackClass = 'incorrect';
             render();
             return;
@@ -3331,9 +3615,9 @@ window.handleSubmit = function () {
         if (!inputEl || !inputEl.value.trim()) return;
         rawInput = inputEl.value;
         state.currentInput = rawInput;
-        const res = checkIntegralAnswer(rawInput, state.problem);
-        if (res.error === 'parse_error') {
-            state.feedbackText = 'Could not parse your expression. Check parentheses and syntax.';
+        checkRes = checkIntegralAnswer(rawInput, state.problem);
+        if (checkRes.error === 'parse_error') {
+            state.feedbackText = '✗ Could not parse your expression. Check parentheses and syntax.';
             state.feedbackClass = 'incorrect';
             const fb = document.getElementById('feedback-msg');
             if (fb) { fb.innerHTML = state.feedbackText; fb.className = 'feedback incorrect'; }
@@ -3341,24 +3625,43 @@ window.handleSubmit = function () {
             inputEl.classList.add('input-error');
             return;
         }
-        isCorrect = res.isCorrect;
+        if (checkRes.error === 'definite_has_c' || checkRes.error === 'nonconstant_c' || checkRes.error === 'wrong_variable') {
+            state.attemptsOnCurrent++;
+            state.feedbackText = `✗ ${escapeHtml(checkRes.message)}`;
+            state.feedbackClass = 'incorrect';
+            const fb = document.getElementById('feedback-msg');
+            if (fb) { fb.innerHTML = state.feedbackText; fb.className = 'feedback incorrect'; }
+            inputEl.classList.remove('input-success');
+            inputEl.classList.add('input-error');
+            return;
+        }
+        isCorrect = checkRes.isCorrect;
     }
 
     if (isCorrect) {
+        state.scoredCurrentProblem = true;
         const isTypedIndef = !state.problem.isDefinite && state.mode !== 'quiz' && state.mode !== 'ruleIdentification';
-        const missingC = isTypedIndef && !/[+\-]\s*c(?:_?\d+)?\s*$/i.test(rawInput.trim());
+        const hasAnyC = /[+\-]\s*c(?:_?\d+)?\s*$/i.test(rawInput.trim()) || /^[+-]?\s*c(?:_?\d+)?\s*\+/i.test(rawInput.trim());
+        const missingC = isTypedIndef && !hasAnyC;
         const cNote = missingC ? '<div class="c-reminder">&#9888; Don\'t forget <strong>+ C</strong> for indefinite integrals!</div>' : '';
         const missingAbs = isTypedIndef && state.problem.correctExpr && state.problem.correctExpr.includes('abs(') && !/\||abs\s*\(/i.test(rawInput);
-        const absNote = missingAbs ? '<div class="c-reminder">Tip: the textbook form is <strong>ln|x|</strong> (with absolute value bars).</div>' : '';
+        const absNote = missingAbs ? `<div class="c-reminder">Tip: the textbook form is <strong>ln|${state.problem.varName}|</strong> (with absolute value bars).</div>` : '';
+        const quizNoneReveal = (state.mode === 'quiz' && state.problem.quizData && state.problem.quizData.isNoneCorrect)
+            ? `<div class="quiz-none-reveal">None of A&ndash;D matched &mdash; the true answer is ${katex.renderToString(state.problem.correctTex, { throwOnError: false })}</div>`
+            : '';
         const techNote = state.mode === 'ruleIdentification'
             ? `<div class="tech-explain">${TECHNIQUE_EXPLANATIONS[state.problem.rule] || ''}</div>`
             : '';
 
         if (state.solutionRevealed) {
-            state.feedbackText = `Correct! (No point or XP awarded after viewing the solution.)${cNote}${absNote}${techNote}`;
+            state.feedbackText = `✓ Correct! (After viewing solution &mdash; no point or XP awarded.)${quizNoneReveal}${cNote}${absNote}${techNote}`;
         } else {
             state.score++;
             state.streak++;
+            state.totalSolved++;
+            if (state.attemptsOnCurrent === 0 && state.hintsRevealed === 0) {
+                state.firstAttemptCorrect++;
+            }
             if (state.streak > state.roundMaxStreak) state.roundMaxStreak = state.streak;
             let xpNote = '';
             if (state.mode === 'career') {
@@ -3370,8 +3673,11 @@ window.handleSubmit = function () {
                 }
                 xpNote = ` (+${xpGain} XP)`;
             }
+            const completionTag = state.hintsRevealed > 0
+                ? ' (With hints)'
+                : (state.attemptsOnCurrent > 0 ? ' (After retry)' : ' (First attempt)');
             saveStats();
-            state.feedbackText = `Correct!${xpNote}${cNote}${absNote}${techNote}`;
+            state.feedbackText = `✓ Correct!${completionTag}${xpNote}${quizNoneReveal}${cNote}${absNote}${techNote}`;
         }
         // Timed Mode: add difficulty-based time bonus and auto-advance immediately without showing full solution
         if (state.mode === 'timeAttack') {
@@ -3382,10 +3688,11 @@ window.handleSubmit = function () {
             }
             state.lastSubmitTime = Date.now();
             nextProblem();
-            state.feedbackText = bonus > 0 ? `Correct! +${bonus}s` : 'Correct!';
+            state.feedbackText = bonus > 0 ? `✓ Correct! +${bonus}s` : '✓ Correct!';
             state.feedbackClass = 'correct';
             const fb = document.getElementById('feedback-msg');
             if (fb) { fb.innerHTML = state.feedbackText; fb.className = 'feedback correct'; }
+            announceStatus(bonus > 0 ? `Correct. Plus ${bonus} seconds. Score ${state.score}.` : `Correct. Score ${state.score}.`);
             return;
         }
         state.feedbackClass = 'correct';
@@ -3396,6 +3703,7 @@ window.handleSubmit = function () {
         announceStatus(`Correct. Score ${state.score}, streak ${state.streak}.`);
     } else {
         state.streak = 0;
+        state.attemptsOnCurrent++;
         if (state.mode === 'timeAttack') {
             state.missedProblems.push({
                 tex: state.problem.tex,
@@ -3405,10 +3713,11 @@ window.handleSubmit = function () {
             });
             state.lastSubmitTime = Date.now();
             nextProblem();
-            state.feedbackText = `Missed "${escapeHtml(rawInput)}" — saved for review.`;
+            state.feedbackText = `✗ Missed "${escapeHtml(rawInput)}" — saved for review.`;
             state.feedbackClass = 'incorrect';
             const fb = document.getElementById('feedback-msg');
             if (fb) { fb.innerHTML = state.feedbackText; fb.className = 'feedback incorrect'; }
+            announceStatus('Missed. Saved for review.');
             return;
         }
         if (state.mode === 'ruleIdentification') {
@@ -3425,7 +3734,7 @@ window.handleSubmit = function () {
         if (state.mode !== 'quiz') {
             detailHtml = buildWrongAnswerDetail(rawInput, state.problem);
         }
-        state.feedbackText = `<span class="wrong-answer-echo">"${escapeHtml(rawInput)}"</span> is incorrect. Try again!${detailHtml}`;
+        state.feedbackText = `✗ <span class="wrong-answer-echo">"${escapeHtml(rawInput)}"</span> is incorrect. Try again!${detailHtml}`;
         state.feedbackClass = 'incorrect';
         const inputEl = document.getElementById('answer-input');
         const fb = document.getElementById('feedback-msg');
@@ -3530,5 +3839,6 @@ document.addEventListener('DOMContentLoaded', () => {
             if (k === 'E' || k === '5') { window.selectQuizOption('E'); return; }
         }
     });
-    nextProblem();
+    loadSettings();
+    restartGame();
 });

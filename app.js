@@ -27,12 +27,12 @@ function safeSetItem(key, val) {
 }
 
 const state = {
-    rules: { basic: true, usub: true, parts: true, definite: true, combined: false },
+    rules: { basic: true, usub: true, parts: true, definite: false, combined: false },
     modeRules: {
-        practice: { basic: true, usub: true, parts: true, definite: true, combined: false },
-        quiz: { basic: true, usub: true, parts: true, definite: true, combined: false },
+        practice: { basic: true, usub: true, parts: true, definite: false, combined: false },
+        quiz: { basic: true, usub: true, parts: true, definite: false, combined: false },
         career: { basic: true, usub: false, parts: false, definite: false, combined: false },
-        timeAttack: { basic: true, usub: true, parts: true, definite: true, combined: false },
+        timeAttack: { basic: true, usub: true, parts: true, definite: false, combined: false },
         ruleIdentification: { basic: true, usub: true, parts: true, definite: false, combined: false }
     },
     difficulty: 'easy',
@@ -427,13 +427,11 @@ const generators = {
                         const key = `baseexp_${b}`;
                         if (usedKeys.has(key)) continue;
                         usedKeys.add(key);
-                        const aNum = Math.abs(a) === 1 ? '' : `${Math.abs(a)} \\cdot `;
-                        const antiBody = `\\frac{${aNum}${b}^{${v}}}{\\ln(${b})}`;
                         intTerms.push(fmtTermTex(frac(a), `${b}^{${v}}`));
-                        antiTerms.push(fmtTermTex(frac(a < 0 ? -1 : 1), antiBody));
+                        antiTerms.push(fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`));
                         exprParts.push(`(${a}*${b}^${v})`);
                         antiExprParts.push(`(${a}*${b}^${v}/log(${b}))`);
-                        termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `${b}^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a < 0 ? -1 : 1), antiBody)])}${cSuffix} $`);
+                        termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `${b}^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`)])}${cSuffix} $`);
                         added = true;
                     } else if (kind === 'trig') {
                         const a = rnz(-5, 5);

@@ -80,6 +80,7 @@ const state = {
     prevStepsRevealed: 0,
     problemAnimate: false,
     warnedLowTime: false,
+    focusTarget: null,
     selectedRule: null,
     selectedQuizOption: null,
     currentInput: '',
@@ -533,11 +534,13 @@ const generators = {
                         const key = `baseexp_${b}`;
                         if (usedKeys.has(key)) continue;
                         usedKeys.add(key);
+                        const aNum = Math.abs(a) === 1 ? '' : `${Math.abs(a)} \\cdot `;
+                        const antiBody = `\\frac{${aNum}${b}^{${v}}}{\\ln(${b})}`;
                         intTerms.push(fmtTermTex(frac(a), `${b}^{${v}}`));
-                        antiTerms.push(fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`));
+                        antiTerms.push(fmtTermTex(frac(a < 0 ? -1 : 1), antiBody));
                         exprParts.push(`(${a}*${b}^${v})`);
                         antiExprParts.push(`(${a}*${b}^${v}/log(${b}))`);
-                        termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `${b}^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a), `\\frac{${b}^{${v}}}{\\ln(${b})}`)])}${cSuffix} $`);
+                        termExplanations.push(`Exponential rule: $ \\int ${joinSignedTerms([fmtTermTex(frac(a), `${b}^{${v}}`)])}\\,d${v} = ${joinSignedTerms([fmtTermTex(frac(a < 0 ? -1 : 1), antiBody)])}${cSuffix} $`);
                         added = true;
                     } else if (kind === 'trig') {
                         const a = rnz(-5, 5);
@@ -2814,12 +2817,12 @@ function normalizeIntegralInput(s, opts = {}) {
     str = str.replace(/[\u2212\u2013\u2014]/g, '-').replace(/[\u00d7\u00b7]/g, '*').replace(/\u03c0/g, 'pi');
     str = str.replace(/\u221a\s*\(/g, 'sqrt(');
     str = str.replace(/\u221a\s*([a-z]|\d+(?:\.\d+)?)/g, 'sqrt($1)');
-    // Function name directly followed by digits (+ optional variable): sin2x -> sin(2x), ln2 -> ln(2), log2 -> log(2)
-    str = str.replace(/\b(sin|cos|tan|sec|csc|cot|ln|log)(\d+[a-z]?)(?![a-z0-9(])/g, '$1($2)');
     // Normalize bare exponents on e BEFORE splitting digits from letters so 2e^-2x -> 2*e^(-2*x), e^2*x stays (e^2)*x, and e^sqrt(x) is untouched
     str = str.replace(/(?<![a-z])e\^\s*(-?(?:\d*[a-z]+|\d+)(?:\^\d+)?)(?![a-z]|\s*\()/g, 'e^($1)');
-    // Split digits before letters FIRST (not before '(' or '|') so \b matches 5ln|t|, 5ln(abs(t)), 2tan(x), 2sin^3(x), 3pi, 3e^x
+    // Split digits before letters FIRST (not before '(' or '|') so \b matches 3sin2t, 5ln|t|, 5ln(abs(t)), 2tan(x), 2sin^3(x), 3pi, 3e^x
     str = str.replace(/(\d)([a-z])/g, '$1*$2');
+    // Function name directly followed by digits (+ optional *var): 3*sin2*t -> 3*sin(2*t), cos3*t -> cos(3*t), ln2 -> ln(2), log2 -> log(2)
+    str = str.replace(/\b(sin|cos|tan|sec|csc|cot|ln|log)(\d+(?:\*[a-z])?)(?![a-z0-9(])/g, '$1($2)');
     // Split variable (x, t, u) immediately before a function name (e.g. xln(x), tln|t|, xsin(x), tcos(t)) without breaking tan(x)
     str = str.replace(/\b([xtu])(?=(?:arcsin|arctan|arccos|asin|atan|acos|sqrt|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|ln|log|abs|exp)\b)/g, '$1*');
     // Convert ln^n|...| -> (log(abs(...)))^n, ln|...| -> log(abs(...)), and general |...| -> abs(...)
@@ -2926,9 +2929,13 @@ function checkIntegralAnswer(userRaw, prob) {
         };
     }
 
-    // Reject unexpected variables (e.g. typing x when integrating with respect to t)
+    // Reject unexpected variables (ignore malformed function-like tokens, which are parse errors)
+    const fnPrefixRe = /^(?:arcsin|arctan|arccos|asin|atan|acos|sqrt|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|ln|log|abs|exp)/i;
     const unexpectedVars = freeSyms.filter(sym => sym !== prob.varName);
     if (unexpectedVars.length > 0) {
+        if (unexpectedVars.some(sym => fnPrefixRe.test(sym))) {
+            return { isCorrect: false, error: 'parse_error' };
+        }
         return {
             isCorrect: false,
             error: 'wrong_variable',
@@ -3131,14 +3138,14 @@ function render() {
             <button class="btn btn-primary" id="btn-start-ta" onclick="startTimeAttack()">Start Timed Mode</button>
         </div>
         ` : state.gameOver ? `
-        <div class="glass-card" style="text-align: center;">
-            <h2 style="color: ${state.timeUp ? '#ef4444' : '#93c5fd'}; font-size: 2.2rem; margin-bottom: 0.75rem;">${state.timeUp ? "TIME'S UP!" : (state.mode === 'timeAttack' ? "TIMED MODE ENDED" : "GAME OVER")}</h2>
+        <div class="glass-card ta-gameover-card">
+            <h2 class="ta-gameover-title${state.timeUp ? ' is-timeup' : ''}">${state.timeUp ? "TIME'S UP!" : (state.mode === 'timeAttack' ? "TIMED MODE ENDED" : "GAME OVER")}</h2>
             <div class="ta-summary-stats">
                 <div><span class="ta-stat-label">Final Score</span><strong>${state.score}</strong></div>
                 <div><span class="ta-stat-label">Round Best Streak</span><strong>${state.roundMaxStreak}</strong></div>
                 <div><span class="ta-stat-label">All-Time Best</span><strong>${state.mode === 'timeAttack' ? state.taHighScore : state.highScore}</strong></div>
             </div>
-            <button class="btn btn-primary" onclick="restartGame()" style="margin-bottom: 1.5rem;">Play Again</button>
+            <button class="btn btn-primary ta-play-again-btn" onclick="restartGame()">Play Again</button>
             ${state.missedProblems.length > 0 ? `
             <div class="ta-misses">
                 <h3>Review Missed Problems (${state.missedProblems.length})</h3>
@@ -3160,7 +3167,7 @@ function render() {
                     </div>
                 `).join('')}
             </div>
-            ` : `<p style="color: #86efac;">Perfect round &mdash; no missed problems!</p>`}
+            ` : `<p class="ta-perfect-msg">Perfect round &mdash; no missed problems!</p>`}
         </div>
         ` : `
         <div class="glass-card${animateCard ? ' fade-in' : ''}">
@@ -3178,9 +3185,9 @@ function render() {
                     <code class="preview-text">${escapeHtml(state.currentInput)}</code>
                 </div>
                 ` : ''}
-                <div class="input-group" style="display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap;">
-                    ${TECHNIQUE_ID_KEYS.map((r, i) => `
-                    <button type="button" class="btn ${state.selectedRule === r ? 'selected' : ''}" onclick="selectRule('${r}')" aria-pressed="${state.selectedRule === r ? 'true' : 'false'}" style="background: ${state.selectedRule === r ? '#2563eb' : '#1e293b'}; border: 2px solid ${state.selectedRule === r ? '#3b82f6' : '#334155'};" ${state.waitingForNext ? 'disabled' : ''}>${TECHNIQUE_ID_LABELS[r]}</button>
+                <div class="input-group tid-group">
+                    ${TECHNIQUE_ID_KEYS.map((r) => `
+                    <button type="button" class="btn tid-btn ${state.selectedRule === r ? 'selected' : ''}" onclick="selectRule('${r}')" aria-pressed="${state.selectedRule === r ? 'true' : 'false'}" ${state.waitingForNext ? 'disabled' : ''}>${TECHNIQUE_ID_LABELS[r]}</button>
                     `).join('')}
                 </div>
                 <p class="kbd-hint">Tip: press <code>1</code>&ndash;<code>4</code> to choose a technique, then <code>Enter</code> to check.</p>
@@ -3284,13 +3291,13 @@ function render() {
                 </div>
 
                 <div id="steps-container" class="steps-container" style="display: ${state.stepsRevealed > 0 ? 'block' : 'none'};">
-                    <h3 style="margin-bottom: 1rem; color: #cbd5e1; text-align: left;">Step-by-Step Guidance:</h3>
-                    <ul class="steps-list" style="text-align: left; list-style-position: inside; color: #f8fafc;">
+                    <h3 class="steps-heading">Step-by-Step Guidance:</h3>
+                    <ul class="steps-list">
                         ${state.problem ? state.problem.steps.slice(0, state.stepsRevealed).map((step, idx) => {
         const htmlStep = step.replace(/\$(.*?)\$/g, (_, math) => {
             return katex.renderToString(math.trim(), { throwOnError: false });
         });
-        return `<li class="step-item${idx >= state.prevStepsRevealed ? ' fade-in' : ''}" style="margin-bottom: 0.8rem; line-height: 1.5;">${htmlStep}</li>`;
+        return `<li class="step-item${idx >= state.prevStepsRevealed ? ' fade-in' : ''}">${htmlStep}</li>`;
     }).join('') : ''}
                     </ul>
                 </div>
@@ -3317,7 +3324,20 @@ function render() {
 
     const shouldFocusEnd = Boolean(state.focusPending);
     state.focusPending = false;
-    if (!state.waitingForNext && !state.gameOver && !(state.mode === 'timeAttack' && state.timeAttackReady) && state.mode !== 'ruleIdentification' && state.mode !== 'quiz') {
+    const requestedFocus = state.focusTarget;
+    state.focusTarget = null;
+    if (requestedFocus) {
+        const targetEl = document.getElementById(requestedFocus);
+        if (targetEl && !targetEl.disabled) {
+            targetEl.focus();
+        } else {
+            const fallback = document.getElementById('answer-input') || document.getElementById('next-btn');
+            if (fallback && !fallback.disabled) fallback.focus();
+        }
+    } else if (state.waitingForNext && !state.gameOver) {
+        const nextBtn = document.getElementById('next-btn');
+        if (nextBtn) nextBtn.focus();
+    } else if (!state.waitingForNext && !state.gameOver && !(state.mode === 'timeAttack' && state.timeAttackReady) && state.mode !== 'ruleIdentification' && state.mode !== 'quiz') {
         const input = document.getElementById('answer-input');
         if (input) {
             input.focus();
@@ -3414,6 +3434,7 @@ window.showNextHint = function () {
     if (!state.problem || !state.problem.hints) return;
     if (state.hintsRevealed >= state.problem.hints.length) return;
     state.hintsRevealed++;
+    state.focusTarget = 'hint-btn';
     render();
 };
 
@@ -3743,6 +3764,7 @@ window.handleSubmit = function () {
             fb.className = 'feedback incorrect';
             inputEl.classList.remove('input-success');
             inputEl.classList.add('input-error');
+            inputEl.focus();
             // Update streak readout without remounting input
             const scoreBoardVals = document.querySelectorAll('.score-board .stats-value');
             if (scoreBoardVals.length >= 2) scoreBoardVals[1].textContent = '0';

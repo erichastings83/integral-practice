@@ -1118,6 +1118,53 @@ input[type="checkbox"], input[type="radio"] {
     color: #a7f3d0;
 }
 
+.ta-gameover-card {
+    text-align: center;
+}
+.ta-gameover-title {
+    color: #93c5fd;
+    font-size: 2.2rem;
+    margin-bottom: 0.75rem;
+}
+.ta-gameover-title.is-timeup {
+    color: #ef4444;
+}
+.ta-play-again-btn {
+    margin-bottom: 1.5rem;
+}
+.ta-perfect-msg {
+    color: #86efac;
+}
+.tid-group {
+    display: flex;
+    flex-direction: row;
+    gap: 1rem;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+.tid-btn {
+    background: #1e293b;
+    border: 2px solid #334155;
+}
+.tid-btn.selected {
+    background: #2563eb;
+    border-color: #3b82f6;
+}
+.steps-heading {
+    margin-bottom: 1rem;
+    color: #cbd5e1;
+    text-align: left;
+}
+.steps-list {
+    text-align: left;
+    list-style-position: inside;
+    color: #f8fafc;
+}
+.step-item {
+    margin-bottom: 0.8rem;
+    line-height: 1.5;
+}
+
 .ta-miss-steps {
     margin-top: 0.5rem;
     font-size: 0.88rem;

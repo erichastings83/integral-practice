@@ -15,7 +15,7 @@
     <h2>Integral Practice App — Automated Phase 1 Test Suite</h2>
     <pre id="output">Running...</pre>
     <div id="app" style="display:none;"></div>
-    <script src="app.js?v=12"></script>
+    <script src="app.js?v=21"></script>
     <script>
     function runTests() {
         const out = document.getElementById('output');
@@ -252,6 +252,7 @@
                 ['ln(ln(x)) + C', 'log(abs(log(x)))', 'x', true],
                 ['5ln|t| + e^t + C', '5*log(abs(t)) + e^t', 't', true],
                 ['sin2x + √x + x²', 'sin(2*x) + sqrt(x) + x^2', 'x', true],
+                ['3sin2t + 3cos3t + tan2t + ln2t', '3*sin(2*t) + 3*cos(3*t) + tan(2*t) + log(2*t)', 't', true],
                 ['2^x/ln2', '2^x/log(2)', 'x', true],
                 ['C + x^2', 'x^2', 'x', true]
             ];

@@ -211,9 +211,9 @@
 
             // 4. Invalid timer shows inline error without throwing/alerting
             setMode('practice');
-            document.getElementById('timer-input').value = '2';
+            document.getElementById('timer-input').value = '0';
             startTimer();
-            const p3_timerErr = state.timerError.length > 0 && document.getElementById('timer-error').textContent.includes('5 and 300');
+            const p3_timerErr = state.timerError.length > 0 && document.getElementById('timer-error').textContent.includes('1 and 60');
             summary.unitTests.p3_timerError = p3_timerErr ? 'PASS' : `FAIL: err=${state.timerError}`;
             if (!p3_timerErr) recordFail('unit_p3_timer', summary.unitTests.p3_timerError);
         } catch (e) {

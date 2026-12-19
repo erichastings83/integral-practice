@@ -2812,7 +2812,7 @@ function render() {
                 <div class="options-section">
                     <h3>Practice Timer</h3>
                     <div class="timer-controls">
-                        <input type="number" id="timer-input" min="5" max="300" placeholder="5-300s" value="${state.practiceTimeLimit || ''}">
+                        <input type="number" id="timer-input" min="1" max="60" placeholder="1-60m" value="${state.practiceTimeLimit || ''}">
                         <button class="btn btn-secondary btn-sm" onclick="startTimer()">Start</button>
                         ${state.timerActive ? `<button class="btn btn-ghost-danger btn-sm" onclick="stopTimer()">Stop</button>` : ''}
                     </div>
@@ -2831,7 +2831,7 @@ function render() {
         </div>
         ` : state.gameOver ? `
         <div class="glass-card fade-in" style="text-align: center;">
-            <h2 style="color: #ef4444; font-size: 2.2rem; margin-bottom: 0.75rem;">${state.timeUp ? "TIME'S UP!" : "GAME OVER"}</h2>
+            <h2 style="color: ${state.timeUp ? '#ef4444' : '#93c5fd'}; font-size: 2.2rem; margin-bottom: 0.75rem;">${state.timeUp ? "TIME'S UP!" : (state.mode === 'timeAttack' ? "TIMED MODE ENDED" : "GAME OVER")}</h2>
             <div class="ta-summary-stats">
                 <div><span class="ta-stat-label">Final Score</span><strong>${state.score}</strong></div>
                 <div><span class="ta-stat-label">Round Best Streak</span><strong>${state.roundMaxStreak}</strong></div>
@@ -2961,6 +2961,7 @@ function render() {
                     <button class="btn btn-ghost-danger" id="solution-btn" onclick="showAllSteps()">Show Solution</button>
                     ` : `
                     <button class="btn btn-secondary" id="skip-btn" onclick="skipProblem()">Skip</button>
+                    ${state.mode === 'timeAttack' ? `<button class="btn btn-ghost-danger" id="end-ta-btn" onclick="endTimedMode()">End Timed Mode</button>` : ''}
                     `}
                     ` : `
                     <button class="btn btn-primary btn-next" id="next-btn" onclick="nextProblem()">
@@ -3042,16 +3043,17 @@ window.stopTimer = function () {
 window.startTimer = function () {
     const inp = document.getElementById('timer-input');
     const rawVal = inp ? inp.value.trim() : '';
-    const secs = parseInt(rawVal, 10);
-    if (!rawVal || isNaN(secs) || secs < 5 || secs > 300) {
-        state.timerError = 'Enter a whole number between 5 and 300 seconds.';
+    const mins = parseInt(rawVal, 10);
+    if (!rawVal || isNaN(mins) || mins < 1 || mins > 60) {
+        state.timerError = 'Enter a whole number between 1 and 60 minutes.';
         const errEl = document.getElementById('timer-error');
         if (errEl) errEl.textContent = state.timerError;
         return;
     }
+    const secs = mins * 60;
     state.timerError = '';
     clearTimerInterval();
-    state.practiceTimeLimit = secs;
+    state.practiceTimeLimit = mins;
     state.deadline = Date.now() + secs * 1000;
     state.timeLeft = secs;
     state.timerActive = true;
@@ -3200,6 +3202,15 @@ window.startTimeAttack = function () {
     state.timerActive = true;
     timerIntervalId = setInterval(timeAttackTick, 1000);
     nextProblem();
+};
+
+window.endTimedMode = function () {
+    if (state.mode !== 'timeAttack') return;
+    clearTimerInterval();
+    saveStats();
+    state.gameOver = true;
+    state.timeUp = false;
+    render();
 };
 
 window.restartGame = function () {

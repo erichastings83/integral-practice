@@ -42,6 +42,8 @@ const state = {
     timeAttackReady: false,
     roundMaxStreak: 0,
     missedProblems: [],
+    recentTex: [],
+    recentShapes: [],
     timeLeft: 0,
     deadline: 0,
     practiceTimeLimit: 0,
@@ -497,7 +499,13 @@ const generators = {
             const fmtFracBody = (f, body) => joinSignedTerms([fmtTermTex(f, body)]);
 
             const patterns = diff === 'easy'
-                ? ['linear_pow', 'linear_trig', 'linear_exp', 'linear_log', 'sym_linear_trig']
+                ? [
+                    'linear_pow', 'linear_pow', 'linear_pow', 'linear_pow',
+                    'linear_trig', 'linear_trig', 'linear_trig', 'linear_trig',
+                    'linear_exp', 'linear_exp', 'linear_exp', 'linear_exp',
+                    'linear_log', 'linear_log', 'linear_log', 'linear_log',
+                    'sym_linear_trig'
+                ]
                 : (diff === 'medium'
                     ? ['poly_pow', 'poly_exp', 'poly_log', 'linear_rad', 'linear_negpow', 'poly_rad_den', 'exp_pow', 'exp_log', 'log_shift_den']
                     : (diff === 'hard'
@@ -629,7 +637,7 @@ const generators = {
                     `Substitute back $ u = ${argTex} $`,
                     `Final Answer: $ ${antiTex} $`
                 ];
-                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false };
+                return { expr, tex, antiExpr, antiTex, steps, isDefinite: false, shape: 'sym_linear_trig' };
             }
 
             if (pat === 'poly_pow') {
@@ -2494,7 +2502,7 @@ function buildTechniqueWrongDetail(prob) {
     return `<div class="wrong-detail">${renderInlineMath(msg)}</div>`;
 }
 
-function generateProblem(retries = 5) {
+function generateProblem(retries = 12) {
     if (retries <= 0) return null;
     let activeRules = Object.keys(state.rules).filter(r => state.rules[r]);
     if (state.mode === 'ruleIdentification') {
@@ -2518,6 +2526,17 @@ function generateProblem(retries = 5) {
     gen.tex = cleanTex(gen.tex);
     gen.antiTex = cleanTex(gen.antiTex);
     gen.steps = (gen.steps || []).map(st => cleanTex(st));
+
+    const shapeKey = gen.shape ? `${rule}:${gen.shape}` : '';
+    if (retries > 3 && (state.recentTex.includes(gen.tex) || (shapeKey && state.recentShapes.includes(shapeKey)))) {
+        return generateProblem(retries - 1);
+    }
+    state.recentTex.push(gen.tex);
+    if (state.recentTex.length > 10) state.recentTex.shift();
+    if (shapeKey) {
+        state.recentShapes.push(shapeKey);
+        if (state.recentShapes.length > 4) state.recentShapes.shift();
+    }
 
     const promptText = state.mode === 'ruleIdentification'
         ? 'Which integration technique fits this integral?'
